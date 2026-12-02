@@ -16,6 +16,7 @@ interface LocationState {
   savedLocations: SavedLocation[];
   setCurrentLocation: (location: SavedLocation) => void;
   addSavedLocation: (location: Omit<SavedLocation, 'id' | 'lastUsedAt'>) => void;
+  updateCurrentLocationLabel: (label: string) => void;
   removeSavedLocation: (id: string) => void;
   isPickerOpen: boolean;
   setPickerOpen: (isOpen: boolean) => void;
@@ -54,6 +55,29 @@ export const useLocationStore = create<LocationState>()(
         return { 
           savedLocations: newSaved,
           currentLocation: newLocation
+        };
+      }),
+      updateCurrentLocationLabel: (label) => set((state) => {
+        if (!state.currentLocation) return state;
+        const trimmed = label.trim();
+        const updatedCurrent: SavedLocation = {
+          ...state.currentLocation,
+          specificInstructions: trimmed || undefined,
+          lastUsedAt: Date.now(),
+        };
+        const existsInSaved = state.savedLocations.some(
+          (loc) => loc.id === updatedCurrent.id || loc.address === updatedCurrent.address
+        );
+        const updatedSaved = existsInSaved
+          ? state.savedLocations.map((loc) =>
+              loc.id === updatedCurrent.id || loc.address === updatedCurrent.address
+                ? { ...loc, specificInstructions: trimmed || undefined, lastUsedAt: Date.now() }
+                : loc
+            )
+          : [updatedCurrent, ...state.savedLocations].slice(0, 5);
+        return {
+          currentLocation: updatedCurrent,
+          savedLocations: updatedSaved,
         };
       }),
       removeSavedLocation: (id) => set((state) => ({

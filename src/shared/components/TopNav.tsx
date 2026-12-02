@@ -138,7 +138,7 @@ export const TopNav = () => {
           {/* Theme toggle */}
           <button
             onClick={toggleTheme}
-            className="relative p-2 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted transition-colors hidden sm:block"
+            className="relative p-2 text-muted-foreground hover:text-foreground dark:hover:text-white rounded-full hover:bg-accent dark:hover:bg-zinc-800 transition-colors hidden sm:block cursor-pointer"
           >
             {isDark ? <Sun className="size-5" /> : <Moon className="size-5" />}
           </button>
@@ -386,7 +386,7 @@ export const TopNav = () => {
                 <span className="text-sm font-bold text-muted-foreground">Theme</span>
                 <button
                   onClick={toggleTheme}
-                  className="p-2 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted transition-colors"
+                  className="p-2 text-muted-foreground hover:text-foreground dark:hover:text-white rounded-full hover:bg-accent dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                 >
                   {isDark ? <Sun className="size-5" /> : <Moon className="size-5" />}
                 </button>

@@ -389,7 +389,7 @@ export const LocationPickerModal = ({
                   <button
                     key={loc.id}
                     onClick={() => handleQuickSelect(loc)}
-                    className="snap-start shrink-0 w-[200px] text-left p-3 rounded-xl border border-border bg-card hover:border-primary hover:bg-primary/5 transition-all shadow-sm group"
+                    className="snap-start shrink-0 w-[200px] text-left p-3 rounded-xl border border-border bg-card hover:border-primary hover:bg-primary/10 dark:hover:bg-primary/15 transition-all shadow-sm group cursor-pointer"
                   >
                     <div className="flex items-start gap-2">
                       <div className="mt-0.5 bg-primary/10 p-1 rounded-full text-primary">
@@ -437,7 +437,7 @@ export const LocationPickerModal = ({
                     key={place_id}
                     role="option"
                     aria-selected={false}
-                    className="p-3 hover:bg-muted cursor-pointer text-sm font-medium transition-colors border-b border-border last:border-0 text-foreground"
+                    className="p-3 hover:bg-accent dark:hover:bg-zinc-800 hover:text-foreground dark:hover:text-white cursor-pointer text-sm font-medium transition-colors border-b border-border last:border-0 text-foreground"
                     onMouseDown={() => handleSelect(description)}
                   >
                     {description}
@@ -448,7 +448,7 @@ export const LocationPickerModal = ({
                     key={item.place_id}
                     role="option"
                     aria-selected={false}
-                    className="p-3 hover:bg-muted cursor-pointer text-sm font-medium transition-colors border-b border-border last:border-0 text-foreground"
+                    className="p-3 hover:bg-accent dark:hover:bg-zinc-800 hover:text-foreground dark:hover:text-white cursor-pointer text-sm font-medium transition-colors border-b border-border last:border-0 text-foreground"
                     onMouseDown={() => handleFallbackSelect(item)}
                   >
                     {item.description}
@@ -460,8 +460,10 @@ export const LocationPickerModal = ({
 
           <Button 
             variant="outline" 
-            className={`w-full justify-start gap-2 border-primary/30 text-primary transition-all font-extrabold py-6 rounded-xl shadow-sm ${
-              isLocating ? 'bg-primary/10 animate-pulse' : 'hover:bg-primary/10 hover:border-primary'
+            className={`w-full justify-start gap-2 border-primary/40 text-primary dark:border-primary/50 transition-all font-extrabold py-6 rounded-xl shadow-sm cursor-pointer ${
+              isLocating
+                ? 'bg-primary/15 animate-pulse'
+                : 'hover:bg-primary/15 dark:hover:bg-primary/20 hover:text-primary dark:hover:text-primary hover:border-primary'
             }`}
             onClick={handleUseCurrentLocation}
             disabled={isLocating}
@@ -503,7 +505,7 @@ export const LocationPickerModal = ({
                         const map = mapRef.current;
                         if (map) map.setZoom((map.getZoom() || 14) + 1);
                       }}
-                      className="p-1 hover:bg-primary/10 rounded"
+                      className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer"
                       title="Zoom In"
                     >
                       <Plus className="w-5 h-5" />
@@ -513,26 +515,26 @@ export const LocationPickerModal = ({
                         const map = mapRef.current;
                         if (map) map.setZoom((map.getZoom() || 14) - 1);
                       }}
-                      className="p-1 hover:bg-primary/10 rounded"
+                      className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer"
                       title="Zoom Out"
                     >
                       <Minus className="w-5 h-5" />
                     </button>
-                    <button onClick={handleUseCurrentLocation} className="p-1 hover:bg-primary/10 rounded" title="My Location">
+                    <button onClick={handleUseCurrentLocation} className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer" title="My Location">
                       <Crosshair className="w-5 h-5" />
                     </button>
                     <button
                       onClick={() => setMapTypeId(prev => (prev === 'roadmap' ? 'hybrid' : 'roadmap'))}
-                      className={`p-1 rounded transition-colors ${
+                      className={`p-1 rounded transition-colors cursor-pointer ${
                         mapTypeId === 'hybrid'
                           ? 'bg-primary text-primary-foreground font-bold shadow-xs'
-                          : 'hover:bg-primary/10'
+                          : 'hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary'
                       }`}
                       title={mapTypeId === 'hybrid' ? 'Switch to Standard Map' : 'Switch to Satellite View'}
                     >
                       <Layers className="w-5 h-5" />
                     </button>
-                    <button onClick={() => setIsFullScreen(prev => !prev)} className="p-1 hover:bg-primary/10 rounded" title="Toggle Fullscreen">
+                    <button onClick={() => setIsFullScreen(prev => !prev)} className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer" title="Toggle Fullscreen">
                       <Maximize2 className="w-4 h-4" />
                     </button>
                   </div>
@@ -578,21 +580,85 @@ export const LocationPickerModal = ({
               exit={{ opacity: 0, height: 0 }}
               className="space-y-4 overflow-hidden"
             >
-              <div className="space-y-2">
-                <label className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-warning" />
-                  Any landmarks? <span className="text-destructive">*</span>
-                </label>
+              <div
+                className={`rounded-2xl p-4 border-2 transition-all space-y-3 shadow-sm ${
+                  specificInstructions.trim()
+                    ? 'border-emerald-500/50 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.10]'
+                    : 'border-primary/50 bg-primary/[0.06] dark:bg-primary/[0.11]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-primary shrink-0" />
+                    <span>Any landmarks?</span>
+                    <span className="text-destructive">*</span>
+                  </label>
+                  {specificInstructions.trim() ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700/60">
+                      <Check className="w-3 h-3" /> Ready
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/30">
+                      Required
+                    </span>
+                  )}
+                </div>
+
                 <Input
-                  placeholder="e.g. Near the big mango tree, Red gate..."
+                  icon={<MapPin className="w-4 h-4 text-primary" />}
+                  rightElement={
+                    specificInstructions.trim() ? (
+                      <button
+                        type="button"
+                        onClick={() => setSpecificInstructions('')}
+                        title="Clear landmark"
+                        className="p-1 rounded-full text-muted-foreground hover:text-foreground dark:hover:text-white hover:bg-accent dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    ) : undefined
+                  }
+                  placeholder="e.g. Home, near NSSF office, red gate..."
                   value={specificInstructions}
                   onChange={(e) => setSpecificInstructions(e.target.value)}
-                  className="notranslate bg-card border-border/60 h-12 rounded-xl focus:ring-primary shadow-sm"
+                  className="notranslate bg-background dark:bg-zinc-950 text-foreground placeholder:text-muted-foreground/80 border-2 border-primary/40 dark:border-primary/50 hover:border-primary/70 focus-visible:border-primary focus-visible:ring-4 focus-visible:ring-primary/20 h-12 rounded-xl font-medium shadow-xs"
                   translate="no"
                 />
-                <p className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
-                  <AlertCircle className="w-3 h-3" />
-                  Helps our riders find you lightning fast ⚡ (Required)
+
+                {/* Quick 1-tap landmark & spot-name suggestions */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] font-semibold text-muted-foreground mr-0.5">Quick fill:</span>
+                  {['Home', 'Office', 'Hostel', 'Main Gate', 'Call on arrival'].map((chip) => {
+                    const isActive = specificInstructions.trim().toLowerCase() === chip.toLowerCase();
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          const current = specificInstructions.trim();
+                          if (!current) {
+                            setSpecificInstructions(chip);
+                          } else if (current.toLowerCase().includes(chip.toLowerCase())) {
+                            return;
+                          } else {
+                            setSpecificInstructions(`${current}, ${chip}`);
+                          }
+                        }}
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition-all cursor-pointer active:scale-95 ${
+                          isActive
+                            ? 'bg-primary text-white border-primary shadow-xs'
+                            : 'bg-background dark:bg-zinc-900 text-foreground dark:text-zinc-100 border-border dark:border-zinc-700 hover:bg-primary hover:text-white dark:hover:bg-primary dark:hover:text-white hover:border-primary'
+                        }`}
+                      >
+                        + {chip}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-primary/80 shrink-0" />
+                  <span>Add a name or nearby landmark so riders find you fast & you can reuse it easily.</span>
                 </p>
               </div>
 
@@ -607,7 +673,7 @@ export const LocationPickerModal = ({
                     <img src={previewUrl} alt="Location preview" className="w-full h-full object-cover" />
                     <button 
                       onClick={removeImage}
-                      className="absolute top-2 right-2 bg-background/80 backdrop-blur p-1.5 rounded-full text-foreground hover:bg-destructive hover:text-destructive-foreground transition-colors"
+                      className="absolute top-2 right-2 bg-background/80 backdrop-blur p-1.5 rounded-full text-foreground hover:bg-destructive hover:text-white transition-colors cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -615,7 +681,7 @@ export const LocationPickerModal = ({
                 ) : (
                   <button 
                     onClick={() => fileInputRef.current?.click()}
-                    className="w-full h-14 border-2 border-dashed border-border hover:border-primary hover:bg-primary/5 transition-colors rounded-xl flex items-center justify-center gap-2 text-sm font-bold text-muted-foreground hover:text-primary"
+                    className="w-full h-14 border-2 border-dashed border-border dark:border-zinc-700 hover:border-primary hover:bg-primary/10 dark:hover:bg-primary/15 transition-colors rounded-xl flex items-center justify-center gap-2 text-sm font-bold text-muted-foreground hover:text-primary cursor-pointer"
                   >
                     <ImagePlus className="w-5 h-5" />
                     Add a photo of your gate/door
@@ -636,7 +702,7 @@ export const LocationPickerModal = ({
         </div>
 
         <div className="p-5 border-t border-border bg-muted/30 flex justify-between items-center shrink-0">
-          <Button variant="ghost" onClick={onClose} className="text-muted-foreground font-semibold">
+          <Button variant="ghost" onClick={onClose} className="text-muted-foreground hover:text-foreground dark:hover:text-white font-semibold cursor-pointer">
             Cancel
           </Button>
           <Button 

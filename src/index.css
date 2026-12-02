@@ -24,7 +24,11 @@
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
 
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+
   --color-border: var(--border);
+  --color-input: var(--input);
   
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -42,7 +46,10 @@
     --card-foreground: #0F172A;
     --muted: #F1F5F9;
     --muted-foreground: #64748B;
+    --accent: #F1F5F9;
+    --accent-foreground: #0F172A;
     --border: #E2E8F0;
+    --input: #CBD5E1;
   }
 
   /* Premium Dark Theme */
@@ -53,7 +60,10 @@
     --card-foreground: #F8FAFC;
     --muted: #1F1F22;
     --muted-foreground: #A1A1AA;
+    --accent: #27272A;
+    --accent-foreground: #F8FAFC;
     --border: #27272A;
+    --input: #3F3F46;
   }
 
   body {

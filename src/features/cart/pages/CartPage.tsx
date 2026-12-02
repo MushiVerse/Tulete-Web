@@ -17,6 +17,7 @@ import { storeService } from '../../stores/services/storeService';
 import { useThemeStore } from '../../../core/theme/useThemeStore';
 import { LocationPickerModal, GOOGLE_MAPS_LIBRARIES } from '../../location/components/LocationPickerModal';
 import { MiniMapPreview } from '../../location/components/MiniMapPreview';
+import { AddressLabelPrompt } from '../../location/components/AddressLabelPrompt';
 import { useJsApiLoader } from '@react-google-maps/api';
 import { locationService } from '../../location/services/locationService';
 
@@ -266,11 +267,12 @@ export const CartPage = () => {
   const { isDark } = useThemeStore();
   const t = useLanguageStore((state) => state.t);
   const { items, updateQuantity, removeFromCart, clearCart, getTotals, toggleDelivery, toggleSelectItem, toggleSelectAll, laundryPreferences, setLaundryPreferences, updateLaundryItemConfig, applyLaundryServicesToAll, clearAllLaundryServices } = useCartStore();
-  const { currentLocation, savedLocations, setCurrentLocation, addSavedLocation } = useLocationStore();
+  const { currentLocation, savedLocations, setCurrentLocation, addSavedLocation, updateCurrentLocationLabel } = useLocationStore();
   const [totals, setTotals] = useState(getTotals());
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [isLocationExpanded, setIsLocationExpanded] = useState(false);
   const [isDetectingGps, setIsDetectingGps] = useState(false);
+  const [pendingLabelDraft, setPendingLabelDraft] = useState('');
 
   const handleDetectGps = async () => {
     setIsDetectingGps(true);
@@ -332,6 +334,11 @@ export const CartPage = () => {
     if (!currentLocation) {
       setIsLocationModalOpen(true);
       return;
+    }
+    // Auto-save any address name the user typed before clicking Proceed to Checkout
+    const trimmedDraft = pendingLabelDraft.trim();
+    if (trimmedDraft && trimmedDraft !== (currentLocation.specificInstructions?.trim() || '')) {
+      updateCurrentLocationLabel(trimmedDraft);
     }
     const unselectedLaundryItem = items.find(item =>
       (item as any).cat === 'Nguo' &&
@@ -436,12 +443,18 @@ export const CartPage = () => {
                     <MapPin className="w-4 h-4" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-bold text-foreground">Delivery Location</span>
                       {currentLocation && (
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-300/60 shrink-0">
-                          ✓ Set
-                        </span>
+                        currentLocation.specificInstructions?.trim() ? (
+                          <span className="notranslate text-[10px] font-bold text-emerald-800 bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-300/60 shrink-0 max-w-[160px] truncate" translate="no">
+                            ✓ {currentLocation.specificInstructions.trim()}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 dark:bg-amber-950/60 dark:text-amber-300 px-2 py-0.5 rounded-full border border-amber-300/70 shrink-0">
+                            Confirm spot
+                          </span>
+                        )
                       )}
                     </div>
                     <p className="notranslate text-xs text-muted-foreground font-medium truncate mt-0.5" translate="no">
@@ -488,6 +501,18 @@ export const CartPage = () => {
                   </button>
                 </div>
               </div>
+
+              {/* Effortless inline address naming for easy reuse & identification */}
+              {currentLocation && (
+                <div className={currentLocation.specificInstructions?.trim() ? 'mt-2' : ''}>
+                  <AddressLabelPrompt
+                    location={currentLocation}
+                    onSaveLabel={updateCurrentLocationLabel}
+                    onDraftChange={setPendingLabelDraft}
+                    compact
+                  />
+                </div>
+              )}
 
               {/* Quick Destination Options Chips (Always Visible to let customer change quickly) */}
               {(savedLocations.length > 0 || currentLocation) && (
@@ -854,10 +879,70 @@ export const CartPage = () => {
                 )}
               </div>
 
-              <div className="space-y-3 text-sm mb-6">
+              <div className="space-y-3 text-sm mb-4">
                 <div className="flex justify-between text-base font-extrabold text-foreground">
                   <span>Total to Pay</span>
                   <span className="text-primary font-black text-lg">{formatPrice(total)} {APP_SETTINGS.currency}</span>
+                </div>
+              </div>
+
+              {/* Subtle Destination Check right above Checkout CTA */}
+              <div
+                className={`mb-4 px-3 py-2.5 rounded-xl border transition-all ${
+                  !currentLocation
+                    ? 'bg-destructive/5 border-destructive/30'
+                    : currentLocation.specificInstructions?.trim()
+                      ? 'bg-background/70 border-border/80'
+                      : 'bg-amber-500/5 border-amber-500/30'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <MapPin
+                      className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                        !currentLocation
+                          ? 'text-destructive'
+                          : currentLocation.specificInstructions?.trim()
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                        {currentLocation ? 'Delivering to — right spot?' : 'Destination needed'}
+                      </p>
+                      {currentLocation ? (
+                        <>
+                          {currentLocation.specificInstructions?.trim() && (
+                            <p className="notranslate text-xs font-extrabold text-foreground truncate" translate="no">
+                              {currentLocation.specificInstructions.trim()}
+                            </p>
+                          )}
+                          <p
+                            className={`notranslate text-[11px] truncate ${
+                              currentLocation.specificInstructions?.trim()
+                                ? 'text-muted-foreground'
+                                : 'font-semibold text-foreground'
+                            }`}
+                            translate="no"
+                          >
+                            {currentLocation.address}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-[11px] font-semibold text-destructive">
+                          Pick where we should deliver
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsLocationModalOpen(true)}
+                    className="text-[11px] font-bold text-primary hover:underline shrink-0 cursor-pointer mt-0.5"
+                  >
+                    {currentLocation ? 'Change' : 'Set'}
+                  </button>
                 </div>
               </div>
 

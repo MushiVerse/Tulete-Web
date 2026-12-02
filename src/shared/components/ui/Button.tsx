@@ -17,9 +17,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     
     const variants = {
       primary: "bg-primary text-primary-foreground hover:bg-primary/90",
-      secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-      outline: "border border-input hover:bg-accent hover:text-accent-foreground",
-      ghost: "hover:bg-slate-100 hover:text-slate-900",
+      secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/85 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700",
+      outline: "border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground dark:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-white",
+      ghost: "text-foreground hover:bg-accent hover:text-accent-foreground dark:hover:bg-zinc-800 dark:hover:text-white",
       destructive: "bg-rose-600 text-white hover:bg-rose-700 focus-visible:ring-rose-500",
     };
 

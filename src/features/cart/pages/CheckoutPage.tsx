@@ -10,9 +10,13 @@ import { Label } from '../../../shared/components/ui/Label';
 import { Textarea } from '../../../shared/components/ui/Textarea';
 import { PageContainer, ContentContainer } from '../../../shared/components/layout';
 import { useAuthStore } from '../../../core/auth/useAuthStore';
-import { ShoppingCart, Phone, CreditCard, ChevronLeft, Truck, Sparkles, Zap, Clock, Smartphone, Globe, CheckCircle2, AlertCircle, Loader2, ShieldCheck, X } from 'lucide-react';
+import { ShoppingCart, Phone, CreditCard, ChevronLeft, Truck, Sparkles, Zap, Clock, Smartphone, Globe, CheckCircle2, AlertCircle, Loader2, ShieldCheck, X, MapPin, ChevronDown, ChevronUp } from 'lucide-react';
 import { APP_SETTINGS } from '@/core/config/settings';
 import { useLocationStore, SavedLocation } from '../../location/store/useLocationStore';
+import { LocationPickerModal, GOOGLE_MAPS_LIBRARIES } from '../../location/components/LocationPickerModal';
+import { MiniMapPreview } from '../../location/components/MiniMapPreview';
+import { AddressLabelPrompt } from '../../location/components/AddressLabelPrompt';
+import { useJsApiLoader } from '@react-google-maps/api';
 import { smsService } from '../../../services/smsService';
 import { snippeService, formatSnippePhoneNumber } from '../../payment/services/snippeService';
 
@@ -56,10 +60,21 @@ export const CheckoutPage = () => {
   // Phone state with UX for edit vs view
   const [phoneNumber, setPhoneNumber] = useState(savedPhoneNumber || '');
   const [isEditingPhone, setIsEditingPhone] = useState(!savedPhoneNumber);
-  const { currentLocation } = useLocationStore();
+  const { currentLocation, updateCurrentLocationLabel } = useLocationStore();
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
+  const [showMapPreview, setShowMapPreview] = useState(false);
+  const [pendingLabelDraft, setPendingLabelDraft] = useState(
+    currentLocation?.specificInstructions?.trim() || ''
+  );
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [, setDeliveryRation] = React.useState<number>(1000);
+
+  const { isLoaded: isMapLoaded } = useJsApiLoader({
+    id: 'google-map-script',
+    googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '',
+    libraries: GOOGLE_MAPS_LIBRARIES,
+  });
 
   // Payment Method Selection State
   const [paymentMethodType, setPaymentMethodType] = useState<'POD' | 'MOBILE_MONEY' | 'CARD'>('POD');
@@ -114,6 +129,22 @@ export const CheckoutPage = () => {
       savePhoneNumber(phoneNumber.trim());
       setIsEditingPhone(false);
     }
+
+    // Auto-save any address label typed by the customer without clicking Save
+    const trimmedLabel = pendingLabelDraft.trim();
+    const resolvedSpecificInstructions =
+      trimmedLabel || selectedLocation.specificInstructions?.trim() || undefined;
+    if (
+      currentLocation &&
+      trimmedLabel &&
+      trimmedLabel !== (currentLocation.specificInstructions?.trim() || '')
+    ) {
+      updateCurrentLocationLabel(trimmedLabel);
+    }
+    const effectiveLocation: SavedLocation = {
+      ...selectedLocation,
+      specificInstructions: resolvedSpecificInstructions,
+    };
 
     setIsSubmitting(true);
 
@@ -217,13 +248,13 @@ export const CheckoutPage = () => {
           status: 'Pending',
           storeId: group.storeId,
           storeName: group.storeName,
-          locationImgUrl: selectedLocation.imageUrl || '',
+          locationImgUrl: effectiveLocation.imageUrl || '',
           deliveryLocation: {
-            address: selectedLocation.address,
-            lat: selectedLocation.lat,
-            lng: selectedLocation.lng,
-            specificInstructions: selectedLocation.specificInstructions,
-            locationImgUrl: selectedLocation.imageUrl || '',
+            address: effectiveLocation.address,
+            lat: effectiveLocation.lat,
+            lng: effectiveLocation.lng,
+            specificInstructions: effectiveLocation.specificInstructions,
+            locationImgUrl: effectiveLocation.imageUrl || '',
           },
           paymentMethod: orderPaymentMethod,
           paymentStatus: 'Pending',
@@ -375,6 +406,107 @@ export const CheckoutPage = () => {
         <form onSubmit={handlePlaceOrder} className="flex flex-col lg:flex-row gap-8">
           <div className="flex-1 space-y-6">
 
+            {/* Delivery Destination Preview & Subtle Naming Strip */}
+            <Card
+              className={`p-5 border shadow-sm transition-all ${
+                !currentLocation
+                  ? 'border-destructive/40 bg-destructive/5'
+                  : selectedLocation.specificInstructions?.trim()
+                    ? 'border-border'
+                    : 'border-amber-500/35 bg-amber-500/[0.03]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                      !currentLocation
+                        ? 'bg-destructive/10 text-destructive'
+                        : selectedLocation.specificInstructions?.trim()
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    <MapPin className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-sm font-bold text-foreground">
+                        {currentLocation ? 'Delivering to — is this right?' : 'Delivery Destination'}
+                      </h2>
+                      {currentLocation ? (
+                        selectedLocation.specificInstructions?.trim() ? (
+                          <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100 border border-emerald-300/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/50 px-2 py-0.5 rounded-full shrink-0">
+                            ✓ Saved spot
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 border border-amber-300/70 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/50 px-2 py-0.5 rounded-full shrink-0">
+                            Verify address
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-[10px] font-bold text-destructive bg-destructive/10 px-2 py-0.5 rounded-full shrink-0">
+                          Not set
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className="notranslate text-xs sm:text-sm font-semibold text-foreground/90 mt-1 break-words"
+                      translate="no"
+                    >
+                      {selectedLocation.address}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowMapPreview((v) => !v)}
+                    title={showMapPreview ? 'Hide map preview' : 'Preview pin on map'}
+                    className="h-8 px-2.5 rounded-lg bg-muted hover:bg-accent dark:hover:bg-zinc-800 text-xs font-semibold text-foreground dark:hover:text-white border border-border inline-flex items-center gap-1 transition-all cursor-pointer"
+                  >
+                    <span>Map</span>
+                    {showMapPreview ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-primary" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+                    )}
+                  </button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setIsLocationModalOpen(true)}
+                    className="h-8 px-2.5 text-xs font-bold text-primary hover:text-primary dark:hover:text-primary hover:bg-primary/15 dark:hover:bg-primary/20 cursor-pointer"
+                  >
+                    {currentLocation ? 'Change' : 'Set'}
+                  </Button>
+                </div>
+              </div>
+
+              {currentLocation && (
+                <div className={selectedLocation.specificInstructions?.trim() ? 'mt-2.5 pl-12' : 'pl-0 sm:pl-12'}>
+                  <AddressLabelPrompt
+                    location={selectedLocation}
+                    onSaveLabel={updateCurrentLocationLabel}
+                    onDraftChange={setPendingLabelDraft}
+                  />
+                </div>
+              )}
+
+              {showMapPreview && (
+                <div className="mt-3 pt-3 border-t border-border/60">
+                  <MiniMapPreview
+                    isLoaded={isMapLoaded}
+                    lat={selectedLocation.lat}
+                    lng={selectedLocation.lng}
+                    address={selectedLocation.address}
+                  />
+                </div>
+              )}
+            </Card>
+
             {/* Contact Details */}
             <Card className="p-6 border border-border shadow-sm">
               <h2 className="flex items-center gap-2 text-lg font-bold text-foreground mb-4">
@@ -429,7 +561,7 @@ export const CheckoutPage = () => {
                           ✓ Saved
                         </span>
                       </div>
-                      <Button type="button" variant="ghost" size="sm" className="shrink-0 cursor-pointer hover:bg-muted-foreground/10" onClick={() => setIsEditingPhone(true)}>
+                      <Button type="button" variant="ghost" size="sm" className="shrink-0 cursor-pointer text-primary hover:text-primary dark:hover:text-primary hover:bg-primary/15 dark:hover:bg-primary/20" onClick={() => setIsEditingPhone(true)}>
                         Change
                       </Button>
                     </div>
@@ -642,6 +774,25 @@ export const CheckoutPage = () => {
                 </div>
               </div>
 
+              {/* Compact Destination Echo right above Place Order */}
+              <div className="mb-4 px-3 py-2 rounded-xl bg-background/75 border border-border/80 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                  <span className="notranslate text-[11px] font-semibold text-foreground truncate" translate="no">
+                    {(pendingLabelDraft.trim() || selectedLocation.specificInstructions?.trim())
+                      ? `${pendingLabelDraft.trim() || selectedLocation.specificInstructions?.trim()} · ${selectedLocation.address}`
+                      : selectedLocation.address}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsLocationModalOpen(true)}
+                  className="text-[11px] font-bold text-primary hover:underline shrink-0 cursor-pointer"
+                >
+                  Change
+                </button>
+              </div>
+
               <Button
                 type="submit"
                 isLoading={isSubmitting}
@@ -719,6 +870,11 @@ export const CheckoutPage = () => {
             </Card>
           </div>
         )}
+        <LocationPickerModal
+          isOpen={isLocationModalOpen}
+          onClose={() => setIsLocationModalOpen(false)}
+          isLoaded={isMapLoaded}
+        />
       </ContentContainer>
     </PageContainer>
   );
