@@ -78,6 +78,10 @@ export const LocationPickerModal = ({
   
   const [addressText, setAddressText] = useState('');
   const [specificInstructions, setSpecificInstructions] = useState('');
+  const [landmarkError, setLandmarkError] = useState<string | null>(null);
+  const [hasPickedNewPoint, setHasPickedNewPoint] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<'pinned' | 'matched' | null>(null);
+  const [outsideTapNotice, setOutsideTapNotice] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -94,8 +98,42 @@ export const LocationPickerModal = ({
   };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const landmarkInputRef = useRef<HTMLInputElement>(null);
+  const landmarkSectionRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const prevIdlePosRef = useRef<{ lat: number; lng: number } | null>(null);
+  const isInitialMapLoadRef = useRef<boolean>(true);
+  const outsideNoticeTimerRef = useRef<number | null>(null);
+
+  const isProcessInProgress =
+    hasPickedNewPoint ||
+    isUserTyping ||
+    Boolean(specificInstructions.trim()) ||
+    isLocating ||
+    isUploading ||
+    Boolean(selectedImage);
+
+  // Reset transient modal session state whenever modal opens
+  useEffect(() => {
+    if (isOpen) {
+      isInitialMapLoadRef.current = true;
+      prevIdlePosRef.current = null;
+      setHasPickedNewPoint(false);
+      setGpsStatus(null);
+      setLandmarkError(null);
+      setOutsideTapNotice(false);
+      if (currentLocation) {
+        setMapCenter({ lat: currentLocation.lat, lng: currentLocation.lng });
+        setSelectedPos({ lat: currentLocation.lat, lng: currentLocation.lng });
+        setAddressText(currentLocation.address || '');
+      }
+    }
+    return () => {
+      if (outsideNoticeTimerRef.current) {
+        window.clearTimeout(outsideNoticeTimerRef.current);
+      }
+    };
+  }, [isOpen]);
 
   // Clean up preview URL
   useEffect(() => {
@@ -177,14 +215,9 @@ export const LocationPickerModal = ({
       setMapCenter({ lat, lng });
       setSelectedPos({ lat, lng });
       setAddressText(results[0].formatted_address);
-      setCurrentLocation({
-        id: Date.now().toString(),
-        address: results[0].formatted_address,
-        lat,
-        lng,
-        specificInstructions: '',
-        lastUsedAt: Date.now(),
-      });
+      setHasPickedNewPoint(true);
+      setGpsStatus(null);
+      setLandmarkError(null);
       if (mapRef.current) {
         mapRef.current.panTo({ lat, lng });
         mapRef.current.setZoom(16);
@@ -202,18 +235,30 @@ export const LocationPickerModal = ({
     setMapCenter({ lat: item.lat, lng: item.lng });
     setSelectedPos({ lat: item.lat, lng: item.lng });
     setAddressText(item.description);
-    setCurrentLocation({
-      id: Date.now().toString(),
-      address: item.description,
-      lat: item.lat,
-      lng: item.lng,
-      specificInstructions: '',
-      lastUsedAt: Date.now(),
-    });
+    setHasPickedNewPoint(true);
+    setGpsStatus(null);
+    setLandmarkError(null);
     if (mapRef.current) {
       mapRef.current.panTo({ lat: item.lat, lng: item.lng });
       mapRef.current.setZoom(16);
     }
+  };
+
+  const getShortAreaLabel = (addr: string): string => {
+    if (!addr) return '';
+    const cleaned = addr.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4}(,\s*)?/i, '').trim();
+    const parts = cleaned
+      .split(',')
+      .map((p) => p.trim())
+      .filter((p) => p.length > 1 && !/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4}$/i.test(p));
+    const candidate = parts[0] || '';
+    if (
+      !candidate ||
+      /^(current location|selected map location|custom map location|dar es salaam|tanzania)$/i.test(candidate)
+    ) {
+      return '';
+    }
+    return candidate.length > 26 ? `${candidate.slice(0, 26).trim()}…` : candidate;
   };
 
   const handleUseCurrentLocation = useCallback(async () => {
@@ -223,31 +268,55 @@ export const LocationPickerModal = ({
     setFallbackSuggestions([]);
     try {
       const loc = await locationService.detectUserLocation();
+      prevIdlePosRef.current = { lat: loc.lat, lng: loc.lng };
       setMapCenter({ lat: loc.lat, lng: loc.lng });
       setSelectedPos({ lat: loc.lat, lng: loc.lng });
       setAddressText(loc.address);
       setValue(loc.address, false);
-      setCurrentLocation({
-        id: Date.now().toString(),
-        address: loc.address,
-        lat: loc.lat,
-        lng: loc.lng,
-        specificInstructions: '',
-        lastUsedAt: Date.now(),
-      });
+      setHasPickedNewPoint(true);
+      setLandmarkError(null);
       if (mapRef.current) {
         mapRef.current.panTo({ lat: loc.lat, lng: loc.lng });
         mapRef.current.setZoom(16);
+      }
+
+      // If GPS is right on top of a previously named spot (~75m), pre-fill it for 1-tap confirmation
+      const matchedSaved = savedLocations.find(
+        (s) =>
+          Boolean(s.specificInstructions?.trim()) &&
+          Math.abs(s.lat - loc.lat) < 0.0007 &&
+          Math.abs(s.lng - loc.lng) < 0.0007
+      );
+
+      if (matchedSaved && matchedSaved.specificInstructions?.trim()) {
+        setSpecificInstructions(matchedSaved.specificInstructions.trim());
+        setGpsStatus('matched');
+        window.setTimeout(() => {
+          landmarkSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 250);
+      } else {
+        setGpsStatus('pinned');
+        window.setTimeout(() => {
+          landmarkSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          window.setTimeout(() => {
+            landmarkInputRef.current?.focus();
+          }, 200);
+        }, 260);
       }
     } catch (error) {
       console.error('Location detection failed:', error);
     } finally {
       setIsLocating(false);
     }
-  }, [setValue, setCurrentLocation, clearSuggestions]);
+  }, [setValue, clearSuggestions, savedLocations]);
 
-  const updateSelectedLocation = useCallback(async (lat: number, lng: number) => {
+  const updateSelectedLocation = useCallback(async (lat: number, lng: number, markUserPicked = true) => {
     setSelectedPos({ lat, lng });
+    if (markUserPicked) {
+      setHasPickedNewPoint(true);
+      setGpsStatus(null);
+      setLandmarkError(null);
+    }
     setIsUserTyping(false);
     clearSuggestions();
     setFallbackSuggestions([]);
@@ -258,14 +327,6 @@ export const LocationPickerModal = ({
         const cleanedAddr = rawAddr.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4}(,\s*)?/i, '').trim() || rawAddr;
         setAddressText(cleanedAddr);
         setValue(cleanedAddr, false);
-        setCurrentLocation({
-          id: Date.now().toString(),
-          address: cleanedAddr,
-          lat,
-          lng,
-          specificInstructions: '',
-          lastUsedAt: Date.now(),
-        });
         return;
       }
     } catch (err) {
@@ -276,24 +337,16 @@ export const LocationPickerModal = ({
       const fallbackAddress = await locationService.reverseGeocode(lat, lng);
       setAddressText(fallbackAddress);
       setValue(fallbackAddress, false);
-      setCurrentLocation({
-        id: Date.now().toString(),
-        address: fallbackAddress,
-        lat,
-        lng,
-        specificInstructions: '',
-        lastUsedAt: Date.now(),
-      });
     } catch (fallbackErr) {
       setAddressText('Selected Map Location');
     }
-  }, [setValue, setCurrentLocation, clearSuggestions]);
+  }, [setValue, clearSuggestions]);
 
   const onMapClick = useCallback((e: google.maps.MapMouseEvent) => {
     if (!e.latLng) return;
     const lat = e.latLng.lat();
     const lng = e.latLng.lng();
-    updateSelectedLocation(lat, lng);
+    updateSelectedLocation(lat, lng, true);
   }, [updateSelectedLocation]);
 
   // Auto-select center when map dragging stops
@@ -314,12 +367,63 @@ export const LocationPickerModal = ({
     }
 
     prevIdlePosRef.current = { lat, lng };
-    updateSelectedLocation(lat, lng);
+    const isFirstIdle = isInitialMapLoadRef.current;
+    isInitialMapLoadRef.current = false;
+    updateSelectedLocation(lat, lng, !isFirstIdle);
   }, [updateSelectedLocation]);
 
-  const handleSaveLocation = async () => {
-    if (!selectedPos || !specificInstructions.trim()) return;
+  const focusLandmarkField = (message: string) => {
+    setLandmarkError(message);
+    landmarkSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => {
+      landmarkInputRef.current?.focus();
+    }, 180);
+  };
 
+  const handleOutsideBlocked = (e: Event) => {
+    if (!isProcessInProgress) return;
+    e.preventDefault();
+    setOutsideTapNotice(true);
+    if (selectedPos && specificInstructions.trim().length < 2) {
+      focusLandmarkField('Please enter your exact delivery spot, then click "Set Location".');
+    }
+    if (outsideNoticeTimerRef.current) {
+      window.clearTimeout(outsideNoticeTimerRef.current);
+    }
+    outsideNoticeTimerRef.current = window.setTimeout(() => setOutsideTapNotice(false), 3500);
+  };
+
+  const handleCancelClose = () => {
+    if (isUploading) return;
+    setHasPickedNewPoint(false);
+    setGpsStatus(null);
+    setLandmarkError(null);
+    setOutsideTapNotice(false);
+    setSpecificInstructions('');
+    removeImage();
+    onClose();
+  };
+
+  const handleSaveLocation = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (isUploading) return;
+
+    if (!selectedPos) {
+      focusLandmarkField('Please pick a location on the map first.');
+      return;
+    }
+
+    const trimmedLandmark = specificInstructions.trim();
+    if (!trimmedLandmark) {
+      focusLandmarkField('Please enter your exact spot (e.g. Home, near NSSF office, blue gate).');
+      return;
+    }
+    if (trimmedLandmark.length < 2) {
+      focusLandmarkField('Please enter at least 2 characters so your rider can identify the spot.');
+      return;
+    }
+
+    setLandmarkError(null);
     let imageUrl = undefined;
     if (selectedImage) {
       setIsUploading(true);
@@ -336,21 +440,15 @@ export const LocationPickerModal = ({
       address: addressText || 'Custom Map Location',
       lat: selectedPos.lat,
       lng: selectedPos.lng,
-      specificInstructions,
+      specificInstructions: trimmedLandmark,
       imageUrl,
     };
 
     addSavedLocation(newLocation);
-    setCurrentLocation({
-      id: Date.now().toString(),
-      address: newLocation.address,
-      lat: newLocation.lat,
-      lng: newLocation.lng,
-      specificInstructions: newLocation.specificInstructions,
-      imageUrl: newLocation.imageUrl,
-      lastUsedAt: Date.now(),
-    });
 
+    setHasPickedNewPoint(false);
+    setGpsStatus(null);
+    setOutsideTapNotice(false);
     setSpecificInstructions('');
     removeImage();
     onClose();
@@ -358,12 +456,28 @@ export const LocationPickerModal = ({
 
   const handleQuickSelect = (loc: SavedLocation) => {
     setCurrentLocation(loc);
+    setHasPickedNewPoint(false);
+    setGpsStatus(null);
+    setLandmarkError(null);
+    setOutsideTapNotice(false);
     onClose();
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[550px] p-0 overflow-hidden bg-card flex flex-col max-h-screen w-[95vw] sm:w-full">
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) {
+          handleCancelClose();
+        }
+      }}
+    >
+      <DialogContent
+        onInteractOutside={handleOutsideBlocked}
+        onPointerDownOutside={handleOutsideBlocked}
+        onEscapeKeyDown={handleOutsideBlocked}
+        className="sm:max-w-[550px] p-0 overflow-hidden bg-card flex flex-col max-h-screen w-[95vw] sm:w-full"
+      >
         <DialogHeader className="p-5 border-b border-border bg-gradient-to-r from-primary/10 to-transparent relative overflow-hidden shrink-0">
           <DialogTitle className="text-xl font-extrabold flex flex-col gap-1 text-foreground relative z-10">
             <span className="flex items-center gap-2">
@@ -377,6 +491,7 @@ export const LocationPickerModal = ({
           <div className="absolute -right-4 -top-4 w-24 h-24 bg-primary/10 rounded-full blur-2xl" />
         </DialogHeader>
 
+        <form onSubmit={handleSaveLocation} noValidate className="flex flex-col flex-1 min-h-0 overflow-hidden">
         <div className="p-5 space-y-5 overflow-y-auto flex-1 hide-scrollbar scrollbar-none" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
           {/* Quick Select Saved Locations */}
           {savedLocations.length > 0 && (
@@ -388,6 +503,7 @@ export const LocationPickerModal = ({
                 {savedLocations.map((loc) => (
                   <button
                     key={loc.id}
+                    type="button"
                     onClick={() => handleQuickSelect(loc)}
                     className="snap-start shrink-0 w-[200px] text-left p-3 rounded-xl border border-border bg-card hover:border-primary hover:bg-primary/10 dark:hover:bg-primary/15 transition-all shadow-sm group cursor-pointer"
                   >
@@ -400,7 +516,7 @@ export const LocationPickerModal = ({
                           {loc.specificInstructions?.trim() || loc.address}
                         </p>
                         <p className="text-xs text-muted-foreground truncate mt-0.5">
-                          {loc.specificInstructions?.trim() ? loc.address : 'No landmark'}
+                          {loc.specificInstructions?.trim() ? loc.address : 'Saved pin'}
                         </p>
                       </div>
                     </div>
@@ -418,6 +534,11 @@ export const LocationPickerModal = ({
               onChange={(e) => {
                 setIsUserTyping(true);
                 setValue(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                }
               }}
               onFocus={() => {
                 if (searchValue.trim().length > 0) {
@@ -459,6 +580,7 @@ export const LocationPickerModal = ({
           </div>
 
           <Button 
+            type="button"
             variant="outline" 
             className={`w-full justify-start gap-2 border-primary/40 text-primary dark:border-primary/50 transition-all font-extrabold py-6 rounded-xl shadow-sm cursor-pointer ${
               isLocating
@@ -501,6 +623,7 @@ export const LocationPickerModal = ({
                   {/* One‑hand toolbar – top‑left for thumb reach */}
                   <div className="absolute left-2 top-2 flex flex-col bg-card/90 border border-border text-foreground rounded-lg shadow-md p-1 space-y-1 backdrop-blur z-10">
                     <button
+                      type="button"
                       onClick={() => {
                         const map = mapRef.current;
                         if (map) map.setZoom((map.getZoom() || 14) + 1);
@@ -511,6 +634,7 @@ export const LocationPickerModal = ({
                       <Plus className="w-5 h-5" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         const map = mapRef.current;
                         if (map) map.setZoom((map.getZoom() || 14) - 1);
@@ -520,10 +644,11 @@ export const LocationPickerModal = ({
                     >
                       <Minus className="w-5 h-5" />
                     </button>
-                    <button onClick={handleUseCurrentLocation} className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer" title="My Location">
+                    <button type="button" onClick={handleUseCurrentLocation} className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer" title="My Location">
                       <Crosshair className="w-5 h-5" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => setMapTypeId(prev => (prev === 'roadmap' ? 'hybrid' : 'roadmap'))}
                       className={`p-1 rounded transition-colors cursor-pointer ${
                         mapTypeId === 'hybrid'
@@ -534,7 +659,7 @@ export const LocationPickerModal = ({
                     >
                       <Layers className="w-5 h-5" />
                     </button>
-                    <button onClick={() => setIsFullScreen(prev => !prev)} className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer" title="Toggle Fullscreen">
+                    <button type="button" onClick={() => setIsFullScreen(prev => !prev)} className="p-1 hover:bg-primary/15 dark:hover:bg-primary/25 hover:text-primary rounded transition-colors cursor-pointer" title="Toggle Fullscreen">
                       <Maximize2 className="w-4 h-4" />
                     </button>
                   </div>
@@ -581,19 +706,33 @@ export const LocationPickerModal = ({
               className="space-y-4 overflow-hidden"
             >
               <div
+                ref={landmarkSectionRef}
                 className={`rounded-2xl p-4 border-2 transition-all space-y-3 shadow-sm ${
-                  specificInstructions.trim()
-                    ? 'border-emerald-500/50 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.10]'
-                    : 'border-primary/50 bg-primary/[0.06] dark:bg-primary/[0.11]'
+                  landmarkError
+                    ? 'border-destructive/70 bg-destructive/[0.06] dark:bg-destructive/[0.12]'
+                    : specificInstructions.trim().length >= 2
+                      ? 'border-emerald-500/50 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.10]'
+                      : 'border-primary/50 bg-primary/[0.06] dark:bg-primary/[0.11]'
                 }`}
               >
+                {gpsStatus && (
+                  <div className="flex items-center gap-2 text-[11px] font-bold px-3 py-2 rounded-xl bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30">
+                    <Navigation className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      {gpsStatus === 'matched'
+                        ? 'GPS matched your saved spot! Tap "Set Location" below or edit if needed.'
+                        : `GPS pinned${getShortAreaLabel(addressText) ? ` near ${getShortAreaLabel(addressText)}` : ''}! Just tap a quick tag or add your gate/house name below.`}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
+                  <label htmlFor="location-landmark-input" className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-primary shrink-0" />
-                    <span>Any landmarks?</span>
+                    <span>Exact Delivery Spot</span>
                     <span className="text-destructive">*</span>
                   </label>
-                  {specificInstructions.trim() ? (
+                  {specificInstructions.trim().length >= 2 ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700/60">
                       <Check className="w-3 h-3" /> Ready
                     </span>
@@ -605,60 +744,80 @@ export const LocationPickerModal = ({
                 </div>
 
                 <Input
+                  id="location-landmark-input"
+                  ref={landmarkInputRef}
+                  required
+                  minLength={2}
+                  error={landmarkError || undefined}
                   icon={<MapPin className="w-4 h-4 text-primary" />}
                   rightElement={
                     specificInstructions.trim() ? (
                       <button
                         type="button"
-                        onClick={() => setSpecificInstructions('')}
-                        title="Clear landmark"
+                        onClick={() => {
+                          setSpecificInstructions('');
+                          setLandmarkError(null);
+                        }}
+                        title="Clear exact spot"
                         className="p-1 rounded-full text-muted-foreground hover:text-foreground dark:hover:text-white hover:bg-accent dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     ) : undefined
                   }
-                  placeholder="e.g. Home, near NSSF office, red gate..."
+                  placeholder="e.g. Home, near NSSF office, blue gate, Room 4..."
                   value={specificInstructions}
-                  onChange={(e) => setSpecificInstructions(e.target.value)}
+                  onChange={(e) => {
+                    setSpecificInstructions(e.target.value);
+                    if (landmarkError && e.target.value.trim().length >= 2) {
+                      setLandmarkError(null);
+                    }
+                  }}
                   className="notranslate bg-background dark:bg-zinc-950 text-foreground placeholder:text-muted-foreground/80 border-2 border-primary/40 dark:border-primary/50 hover:border-primary/70 focus-visible:border-primary focus-visible:ring-4 focus-visible:ring-primary/20 h-12 rounded-xl font-medium shadow-xs"
                   translate="no"
                 />
 
-                {/* Quick 1-tap landmark & spot-name suggestions */}
+                {/* Quick 1-tap spot-name suggestions */}
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[11px] font-semibold text-muted-foreground mr-0.5">Quick fill:</span>
-                  {['Home', 'Office', 'Hostel', 'Main Gate', 'Call on arrival'].map((chip) => {
-                    const isActive = specificInstructions.trim().toLowerCase() === chip.toLowerCase();
-                    return (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => {
-                          const current = specificInstructions.trim();
-                          if (!current) {
-                            setSpecificInstructions(chip);
-                          } else if (current.toLowerCase().includes(chip.toLowerCase())) {
-                            return;
-                          } else {
-                            setSpecificInstructions(`${current}, ${chip}`);
-                          }
-                        }}
-                        className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition-all cursor-pointer active:scale-95 ${
-                          isActive
-                            ? 'bg-primary text-white border-primary shadow-xs'
-                            : 'bg-background dark:bg-zinc-900 text-foreground dark:text-zinc-100 border-border dark:border-zinc-700 hover:bg-primary hover:text-white dark:hover:bg-primary dark:hover:text-white hover:border-primary'
-                        }`}
-                      >
-                        + {chip}
-                      </button>
-                    );
-                  })}
+                  {(() => {
+                    const shortArea = gpsStatus === 'pinned' ? getShortAreaLabel(addressText) : '';
+                    const chips = shortArea
+                      ? [`Near ${shortArea}`, 'Home', 'Office', 'Hostel', 'Main Gate', 'Call on arrival']
+                      : ['Home', 'Office', 'Hostel', 'Main Gate', 'Call on arrival'];
+                    return chips.map((chip) => {
+                      const isActive = specificInstructions.trim().toLowerCase() === chip.toLowerCase();
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => {
+                            const current = specificInstructions.trim();
+                            if (!current) {
+                              setSpecificInstructions(chip);
+                            } else if (current.toLowerCase().includes(chip.toLowerCase())) {
+                              return;
+                            } else {
+                              setSpecificInstructions(`${current}, ${chip}`);
+                            }
+                            setLandmarkError(null);
+                          }}
+                          className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition-all cursor-pointer active:scale-95 ${
+                            isActive
+                              ? 'bg-primary text-white border-primary shadow-xs'
+                              : 'bg-background dark:bg-zinc-900 text-foreground dark:text-zinc-100 border-border dark:border-zinc-700 hover:bg-primary hover:text-white dark:hover:bg-primary dark:hover:text-white hover:border-primary'
+                          }`}
+                        >
+                          + {chip}
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
 
                 <p className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
                   <AlertCircle className="w-3.5 h-3.5 text-primary/80 shrink-0" />
-                  <span>Add a name or nearby landmark so riders find you fast & you can reuse it easily.</span>
+                  <span>Tell the rider your house, gate, building, or nearby place so delivery is fast & easy to reuse.</span>
                 </p>
               </div>
 
@@ -672,6 +831,7 @@ export const LocationPickerModal = ({
                   <div className="relative w-full h-32 rounded-xl overflow-hidden border border-border group">
                     <img src={previewUrl} alt="Location preview" className="w-full h-full object-cover" />
                     <button 
+                      type="button"
                       onClick={removeImage}
                       className="absolute top-2 right-2 bg-background/80 backdrop-blur p-1.5 rounded-full text-foreground hover:bg-destructive hover:text-white transition-colors cursor-pointer"
                     >
@@ -680,6 +840,7 @@ export const LocationPickerModal = ({
                   </div>
                 ) : (
                   <button 
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="w-full h-14 border-2 border-dashed border-border dark:border-zinc-700 hover:border-primary hover:bg-primary/10 dark:hover:bg-primary/15 transition-colors rounded-xl flex items-center justify-center gap-2 text-sm font-bold text-muted-foreground hover:text-primary cursor-pointer"
                   >
@@ -701,19 +862,34 @@ export const LocationPickerModal = ({
 
         </div>
 
-        <div className="p-5 border-t border-border bg-muted/30 flex justify-between items-center shrink-0">
-          <Button variant="ghost" onClick={onClose} className="text-muted-foreground hover:text-foreground dark:hover:text-white font-semibold cursor-pointer">
-            Cancel
-          </Button>
-          <Button 
-            onClick={handleSaveLocation} 
-            disabled={!selectedPos || !specificInstructions.trim() || isUploading}
-            className="font-bold shadow-md gap-2"
-          >
-            {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-            {isUploading ? 'Uploading...' : 'Set Location'}
-          </Button>
+        <div className="p-4 sm:p-5 border-t border-border bg-muted/30 shrink-0 space-y-2">
+          {outsideTapNotice && (
+            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Please click &quot;Set Location&quot; to save your selection, or &quot;Cancel&quot; to discard.</span>
+            </p>
+          )}
+          <div className="flex justify-between items-center gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleCancelClose}
+              disabled={isUploading}
+              className="text-muted-foreground hover:text-foreground dark:hover:text-white font-semibold cursor-pointer"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={!selectedPos || isUploading}
+              className="font-bold shadow-md gap-2 cursor-pointer"
+            >
+              {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              {isUploading ? 'Uploading...' : 'Set Location'}
+            </Button>
+          </div>
         </div>
+        </form>
       </DialogContent>
     </Dialog>
   );
