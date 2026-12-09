@@ -10,6 +10,7 @@ import { Trash2, Plus, Minus, ShoppingBag, ArrowRight, Truck, Store, X, Flame, P
 import { PageContainer, ContentContainer } from '../../../shared/components/layout';
 import { motion, AnimatePresence } from 'framer-motion';
 import { APP_SETTINGS } from '@/core/config/settings';
+import { useCurrencyLanguageStore } from '../../../core/config/currencyStore';
 import { useLanguageStore } from '../../../core/i18n/useLanguageStore';
 import { useFirestoreDocument } from '../../../core/hooks/useFirestoreQuery';
 import { productService } from '../../products/services/productService';
@@ -22,8 +23,9 @@ import { useJsApiLoader } from '@react-google-maps/api';
 import { locationService } from '../../location/services/locationService';
 
 const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, updateLaundryItemConfig, toggleSelectItem }: any) => {
-  // Subscribe to location so re-renders happen on location change
+  // Subscribe to location and currency so re-renders happen on change
   useLocationStore((state) => state.currentLocation);
+  const currentLanguage = useCurrencyLanguageStore((state) => state.currentLanguage);
   const getDynamicItemPrices = useCartStore((state) => state.getDynamicItemPrices);
   const dynamicPrices = getDynamicItemPrices();
   const itemTotal = dynamicPrices[item.productId] ?? (item.price * item.quantity);
@@ -77,23 +79,25 @@ const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, up
 
         <div className="flex items-center justify-between flex-wrap gap-1.5">
           {/* Price */}
-          <span className="font-extrabold text-foreground text-xs sm:text-sm">
-            {formatPrice(itemTotal)} {APP_SETTINGS.currency}
+          <span className="notranslate font-extrabold text-foreground text-xs sm:text-sm" translate="no">
+            {formatPrice(itemTotal)} {currentLanguage.symbol || APP_SETTINGS.currency}
           </span>
 
           {/* Quantity controls */}
           <div className="flex items-center gap-1 border border-border/80 dark:border-border rounded-lg p-0.5 bg-muted/80 dark:bg-muted/50 shadow-inner">
             <button
+              type="button"
               onClick={() => updateQuantity(item.productId, item.quantity - 1)}
               className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center text-foreground hover:text-primary hover:bg-background rounded-md transition-all shadow-xs active:scale-95 border border-border/40"
               title="Decrease quantity"
             >
               <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
             </button>
-            <span className="w-4 sm:w-5 text-center text-xs font-extrabold text-foreground">
+            <span className="notranslate w-4 sm:w-5 text-center text-xs font-extrabold text-foreground" translate="no">
               {item.quantity}
             </span>
             <button
+              type="button"
               onClick={() => {
                 const limit = item.maxQuantity ?? item.idadi;
                 if (limit !== undefined && limit > 0 && item.quantity >= limit) {
@@ -265,14 +269,16 @@ const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, up
 export const CartPage = () => {
   const navigate = useNavigate();
   const { isDark } = useThemeStore();
+  const currentLanguage = useCurrencyLanguageStore((state) => state.currentLanguage);
   const t = useLanguageStore((state) => state.t);
   const { items, updateQuantity, removeFromCart, clearCart, getTotals, toggleDelivery, toggleSelectItem, toggleSelectAll, laundryPreferences, setLaundryPreferences, updateLaundryItemConfig, applyLaundryServicesToAll, clearAllLaundryServices } = useCartStore();
-  const { currentLocation, savedLocations, setCurrentLocation, addSavedLocation, updateCurrentLocationLabel } = useLocationStore();
+  const { currentLocation, savedLocations, setCurrentLocation, addSavedLocation, updateCurrentLocationLabel, removeSavedLocation, clearSavedLocations } = useLocationStore();
   const [totals, setTotals] = useState(getTotals());
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [isLocationExpanded, setIsLocationExpanded] = useState(false);
   const [isDetectingGps, setIsDetectingGps] = useState(false);
   const [pendingLabelDraft, setPendingLabelDraft] = useState('');
+  const [confirmClearLocations, setConfirmClearLocations] = useState(false);
 
   const handleDetectGps = async () => {
     setIsDetectingGps(true);
@@ -416,13 +422,17 @@ export const CartPage = () => {
                       <Minus className="w-3 h-3 stroke-[3]" />
                     ) : null}
                   </div>
-                  <span>Select All ({selectedItems.length}/{items.length})</span>
+                  <span>
+                    <span>Select All</span>{' '}
+                    <span className="notranslate" translate="no">({selectedItems.length}/{items.length})</span>
+                  </span>
                 </button>
               </div>
 
               <div className="flex items-center gap-3">
-                <span className="text-sm font-semibold text-primary bg-primary/10 px-3 py-1 rounded-full">
-                  {itemCount} {itemCount === 1 ? 'item' : 'items'} selected
+                <span className="text-sm font-semibold text-primary bg-primary/10 px-3 py-1 rounded-full inline-flex items-center gap-1">
+                  <span className="notranslate" translate="no">{itemCount}</span>
+                  {itemCount === 1 ? <span key="single">item selected</span> : <span key="plural">items selected</span>}
                 </span>
                 <button
                   onClick={() => clearCart()}
@@ -483,7 +493,7 @@ export const CartPage = () => {
                     onClick={() => setIsLocationModalOpen(true)}
                     className="font-bold shadow-xs text-xs px-3 py-1.5 h-8 whitespace-nowrap"
                   >
-                    {currentLocation ? 'Change' : 'Set Location'}
+                    {currentLocation ? <span key="change">Change</span> : <span key="set">Set Location</span>}
                   </Button>
 
                   {/* Expand / Collapse Map Toggle */}
@@ -521,34 +531,84 @@ export const CartPage = () => {
                     <span className="text-[10px] font-extrabold text-muted-foreground shrink-0 mr-1 uppercase tracking-wider">Quick Select:</span>
 
                     {savedLocations.map((loc) => {
-                      const isSelected = currentLocation?.id === loc.id || currentLocation?.address === loc.address;
+                      const isSelected = currentLocation?.id === loc.id;
                       const labelText = loc.specificInstructions || loc.address.split(',')[0];
                       return (
-                        <button
+                        <div
                           key={loc.id}
-                          type="button"
-                          onClick={() => setCurrentLocation(loc)}
-                          title={loc.address}
-                          className={`notranslate text-[11px] font-bold px-2.5 py-1 rounded-lg transition-all border shrink-0 flex items-center gap-1.5 max-w-[200px] truncate ${isSelected
+                          className={`inline-flex items-center rounded-lg border shrink-0 transition-all max-w-[220px] ${isSelected
                               ? 'bg-primary text-primary-foreground border-primary shadow-xs'
                               : 'bg-muted/60 text-muted-foreground hover:bg-muted border-border'
                             }`}
-                          translate="no"
                         >
-                          <MapPin className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{labelText}</span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => setCurrentLocation(loc)}
+                            title={loc.address}
+                            className="notranslate text-[11px] font-bold pl-2.5 pr-1.5 py-1 flex items-center gap-1.5 min-w-0 truncate cursor-pointer"
+                            translate="no"
+                          >
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{labelText}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeSavedLocation(loc.id)}
+                            title={`Remove ${labelText}`}
+                            className={`pr-1.5 pl-0.5 py-1 rounded-r-lg transition-colors cursor-pointer shrink-0 ${
+                              isSelected
+                                ? 'text-primary-foreground/80 hover:text-primary-foreground'
+                                : 'text-muted-foreground/70 hover:text-destructive'
+                            }`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
                       );
                     })}
 
                     <button
                       type="button"
                       onClick={() => setIsLocationModalOpen(true)}
-                      className="text-[11px] font-bold px-2 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-all border border-primary/20 shrink-0 flex items-center gap-1"
+                      className="text-[11px] font-bold px-2 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-all border border-primary/20 shrink-0 flex items-center gap-1 cursor-pointer"
                     >
                       <Search className="w-3 h-3" />
                       <span>More...</span>
                     </button>
+
+                    {savedLocations.length > 0 && (
+                      confirmClearLocations ? (
+                        <div className="inline-flex items-center gap-1 shrink-0 ml-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearSavedLocations();
+                              setConfirmClearLocations(false);
+                            }}
+                            className="text-[10px] font-extrabold px-2 py-1 rounded-lg bg-destructive text-white hover:bg-destructive/90 transition-colors cursor-pointer"
+                          >
+                            Clear all?
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearLocations(false)}
+                            className="text-[10px] font-bold px-1.5 py-1 rounded-lg bg-muted text-foreground hover:bg-accent transition-colors cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearLocations(true)}
+                          title="Clear all saved destinations"
+                          className="text-[11px] font-bold px-2 py-1 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all shrink-0 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Clear</span>
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
               )}
@@ -857,24 +917,24 @@ export const CartPage = () => {
               <div className="space-y-3 text-sm mb-6 border-b border-border/50 pb-4">
                 <div className="flex justify-between text-muted-foreground font-semibold">
                   <span>Subtotal</span>
-                  <span>{formatPrice(subtotal)} {APP_SETTINGS.currency}</span>
+                  <span className="notranslate" translate="no">{formatPrice(subtotal)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                 </div>
                 {isLaundryOrder && serviceFee > 0 && (
                   <div className="flex justify-between text-primary font-bold">
                     <span className="flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5 text-primary" /> Service Charge</span>
-                    <span>+{formatPrice(serviceFee)} {APP_SETTINGS.currency}</span>
+                    <span className="notranslate" translate="no">+{formatPrice(serviceFee)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                   </div>
                 )}
                 {expressFee > 0 && (
                   <div className="flex justify-between text-primary font-bold">
                     <span className="flex items-center gap-1.5"><Zap className="w-3.5 h-3.5 text-primary fill-primary/20" /> Express Charges</span>
-                    <span>+{formatPrice(expressFee)} {APP_SETTINGS.currency}</span>
+                    <span className="notranslate" translate="no">+{formatPrice(expressFee)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                   </div>
                 )}
                 {pickupFee > 0 && (
                   <div className="flex justify-between text-primary font-bold">
                     <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5 text-primary" /> Preferred Pickup Charge</span>
-                    <span>+{formatPrice(pickupFee)} {APP_SETTINGS.currency}</span>
+                    <span className="notranslate" translate="no">+{formatPrice(pickupFee)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                   </div>
                 )}
               </div>
@@ -882,7 +942,7 @@ export const CartPage = () => {
               <div className="space-y-3 text-sm mb-4">
                 <div className="flex justify-between text-base font-extrabold text-foreground">
                   <span>Total to Pay</span>
-                  <span className="text-primary font-black text-lg">{formatPrice(total)} {APP_SETTINGS.currency}</span>
+                  <span className="notranslate text-primary font-black text-lg" translate="no">{formatPrice(total)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                 </div>
               </div>
 

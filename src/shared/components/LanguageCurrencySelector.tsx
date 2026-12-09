@@ -42,7 +42,8 @@ export const LanguageCurrencySelector = ({ className = "" }: { className?: strin
       document.body.appendChild(script);
     }
 
-    // Aggressively remove Google Translate top banner frames and prevent layout displacement
+    // Remove Google Translate top banner frames & prevent layout displacement
+    // without observing the full React DOM subtree (which slows down / interferes with React updates).
     const purgeGoogleBanner = () => {
       if (document.body.style.top && document.body.style.top !== '0px') {
         document.body.style.top = '0px';
@@ -52,11 +53,11 @@ export const LanguageCurrencySelector = ({ className = "" }: { className?: strin
       }
 
       const elements = document.querySelectorAll(
-        '.goog-te-banner-frame, iframe.skiptranslate, div.skiptranslate, iframe[id^=":"], #goog-gt-tt, .goog-te-balloon-frame, .goog-tooltip'
+        '.goog-te-banner-frame, iframe.skiptranslate, body > div.skiptranslate, iframe[id^=":"], #goog-gt-tt, .goog-te-balloon-frame, .goog-tooltip'
       );
       elements.forEach((el) => {
         const hEl = el as HTMLElement;
-        if (hEl.id !== 'google_translate_element') {
+        if (hEl.id !== 'google_translate_element' && hEl.style.display !== 'none') {
           hEl.style.setProperty('display', 'none', 'important');
           hEl.style.setProperty('visibility', 'hidden', 'important');
           hEl.style.setProperty('height', '0px', 'important');
@@ -66,26 +67,29 @@ export const LanguageCurrencySelector = ({ className = "" }: { className?: strin
           hEl.style.setProperty('top', '-9999px', 'important');
         }
       });
-      // Protect any title or heading containing the brand name "Tulete"
-      const titles = document.querySelectorAll('h1, h2, h3, h4, h5, h6, title, .brand-title');
-      titles.forEach((tEl) => {
-        if (tEl.textContent && tEl.textContent.includes('Tulete') && !tEl.classList.contains('notranslate')) {
-          tEl.classList.add('notranslate');
-          tEl.setAttribute('translate', 'no');
-        }
+    };
+
+    let rafId: number | null = null;
+    const schedulePurge = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        purgeGoogleBanner();
       });
     };
 
-    const observer = new MutationObserver(purgeGoogleBanner);
-    observer.observe(document.body, { attributes: true, childList: true, subtree: true });
-    observer.observe(document.documentElement, { attributes: true });
+    const observer = new MutationObserver(schedulePurge);
+    // Only observe direct children/style of body & html (where Google Translate injects its banner)
+    observer.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'], childList: true });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
 
     purgeGoogleBanner();
-    const interval = setInterval(purgeGoogleBanner, 300);
+    const bootTimers = [500, 1500, 3500].map((ms) => window.setTimeout(purgeGoogleBanner, ms));
 
     return () => {
       observer.disconnect();
-      clearInterval(interval);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      bootTimers.forEach((id) => window.clearTimeout(id));
     };
   }, []);
 

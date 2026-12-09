@@ -12,6 +12,7 @@ import { PageContainer, ContentContainer } from '../../../shared/components/layo
 import { useAuthStore } from '../../../core/auth/useAuthStore';
 import { ShoppingCart, Phone, CreditCard, ChevronLeft, Truck, Sparkles, Zap, Clock, Smartphone, Globe, CheckCircle2, AlertCircle, Loader2, ShieldCheck, X, MapPin, ChevronDown, ChevronUp } from 'lucide-react';
 import { APP_SETTINGS } from '@/core/config/settings';
+import { useCurrencyLanguageStore } from '../../../core/config/currencyStore';
 import { useLocationStore, SavedLocation } from '../../location/store/useLocationStore';
 import { LocationPickerModal, GOOGLE_MAPS_LIBRARIES } from '../../location/components/LocationPickerModal';
 import { MiniMapPreview } from '../../location/components/MiniMapPreview';
@@ -22,6 +23,7 @@ import { snippeService, formatSnippePhoneNumber } from '../../payment/services/s
 
 const CheckoutItemRow = ({ item }: { item: any }) => {
   useLocationStore((state) => state.currentLocation);
+  const currentLanguage = useCurrencyLanguageStore((state) => state.currentLanguage);
   const getDynamicItemPrices = useCartStore((state) => state.getDynamicItemPrices);
   const dynamicPrices = getDynamicItemPrices();
   const rowTotal = dynamicPrices[item.productId] ?? (item.price * item.quantity);
@@ -34,11 +36,11 @@ const CheckoutItemRow = ({ item }: { item: any }) => {
         className="w-10 h-10 rounded object-cover bg-slate-100 flex-shrink-0"
       />
       <div className="flex-1 min-w-0">
-        <p className="font-semibold text-xs text-foreground truncate">{item.name}</p>
-        <p className="text-[10px] text-muted-foreground">Qty: {item.quantity}</p>
+        <p className="notranslate font-semibold text-xs text-foreground truncate" translate="no">{item.name}</p>
+        <p className="text-[10px] text-muted-foreground">Qty: <span className="notranslate" translate="no">{item.quantity}</span></p>
       </div>
-      <span className="font-bold text-xs text-foreground">
-        {formatPrice(rowTotal)} {APP_SETTINGS.currency}
+      <span className="notranslate font-bold text-xs text-foreground" translate="no">
+        {formatPrice(rowTotal)} {currentLanguage.symbol || APP_SETTINGS.currency}
       </span>
     </div>
   );
@@ -49,6 +51,7 @@ const DEFAULT_CENTER: SavedLocation = { id: 'default', lat: -6.1630, lng: 35.751
 
 export const CheckoutPage = () => {
   const navigate = useNavigate();
+  const currentLanguage = useCurrencyLanguageStore((state) => state.currentLanguage);
   const { user, savedPhoneNumber, savePhoneNumber } = useAuthStore();
   const { items, getTotals, clearCart, removeSelectedItems, laundryPreferences, laundryRatios, getDynamicItemPrices } = useCartStore();
   const selectedItems = items.filter((i) => i.isSelected !== false);
@@ -761,29 +764,29 @@ export const CheckoutPage = () => {
               <div className="border-t border-border pt-4 space-y-3 mb-6">
                 <div className="flex justify-between text-muted-foreground font-semibold text-xs">
                   <span>Subtotal</span>
-                  <span>{formatPrice(subtotal)} {APP_SETTINGS.currency}</span>
+                  <span className="notranslate" translate="no">{formatPrice(subtotal)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                 </div>
                 {isLaundryOrder && serviceFee > 0 && (
                   <div className="flex justify-between text-primary font-bold text-xs">
                     <span className="flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5 text-primary" /> Service Charge (5%)</span>
-                    <span>+{formatPrice(serviceFee)} {APP_SETTINGS.currency}</span>
+                    <span className="notranslate" translate="no">+{formatPrice(serviceFee)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                   </div>
                 )}
                 {expressFee > 0 && (
                   <div className="flex justify-between text-primary font-bold text-xs">
                     <span className="flex items-center gap-1.5"><Zap className="w-3.5 h-3.5 text-primary fill-primary/20" /> Express Charges</span>
-                    <span>+{formatPrice(expressFee)} {APP_SETTINGS.currency}</span>
+                    <span className="notranslate" translate="no">+{formatPrice(expressFee)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                   </div>
                 )}
                 {pickupFee > 0 && (
                   <div className="flex justify-between text-primary font-bold text-xs">
                     <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5 text-primary" /> Preferred Pickup Charge</span>
-                    <span>+{formatPrice(pickupFee)} {APP_SETTINGS.currency}</span>
+                    <span className="notranslate" translate="no">+{formatPrice(pickupFee)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center text-lg font-extrabold text-foreground border-t border-border/50 pt-3">
                   <span>Total to Pay</span>
-                  <span className="text-primary">{formatPrice(finalTotalWithDelivery)} {APP_SETTINGS.currency}</span>
+                  <span className="notranslate text-primary" translate="no">{formatPrice(finalTotalWithDelivery)} {currentLanguage.symbol || APP_SETTINGS.currency}</span>
                 </div>
               </div>
 

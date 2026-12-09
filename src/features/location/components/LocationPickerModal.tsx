@@ -12,7 +12,7 @@ import {
 } from '../../../shared/components/ui/Dialog';
 import { Button } from '../../../shared/components/ui/Button';
 import { Input } from '../../../shared/components/ui/Input';
-import { MapPin, Navigation, Search, Check, Sparkles, AlertCircle, ImagePlus, Loader2, X, History, Clock, Plus, Minus, RotateCw, Crosshair, Maximize2, Target, Layers } from 'lucide-react';
+import { MapPin, Navigation, Search, Check, Sparkles, AlertCircle, ImagePlus, Loader2, X, History, Clock, Plus, Minus, RotateCw, Crosshair, Maximize2, Target, Layers, Pencil, Trash2 } from 'lucide-react';
 import { useLocationStore, SavedLocation } from '../store/useLocationStore';
 import { useThemeStore } from '../../../core/theme/useThemeStore';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -66,7 +66,15 @@ export const LocationPickerModal = ({
   isLoaded: boolean;
 }) => {
 
-  const { addSavedLocation, currentLocation, savedLocations, setCurrentLocation } = useLocationStore();
+  const {
+    addSavedLocation,
+    updateSavedLocation,
+    removeSavedLocation,
+    clearSavedLocations,
+    currentLocation,
+    savedLocations,
+    setCurrentLocation,
+  } = useLocationStore();
   const { isDark } = useThemeStore();
   
   const [mapCenter, setMapCenter] = useState(
@@ -78,6 +86,9 @@ export const LocationPickerModal = ({
   
   const [addressText, setAddressText] = useState('');
   const [specificInstructions, setSpecificInstructions] = useState('');
+  const [editingLocationId, setEditingLocationId] = useState<string | null>(null);
+  const [existingImageUrl, setExistingImageUrl] = useState<string | undefined>(undefined);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [landmarkError, setLandmarkError] = useState<string | null>(null);
   const [hasPickedNewPoint, setHasPickedNewPoint] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<'pinned' | 'matched' | null>(null);
@@ -107,6 +118,7 @@ export const LocationPickerModal = ({
 
   const isProcessInProgress =
     hasPickedNewPoint ||
+    Boolean(editingLocationId) ||
     isUserTyping ||
     Boolean(specificInstructions.trim()) ||
     isLocating ||
@@ -119,9 +131,18 @@ export const LocationPickerModal = ({
       isInitialMapLoadRef.current = true;
       prevIdlePosRef.current = null;
       setHasPickedNewPoint(false);
+      setEditingLocationId(null);
+      setExistingImageUrl(undefined);
+      setConfirmClearAll(false);
       setGpsStatus(null);
       setLandmarkError(null);
       setOutsideTapNotice(false);
+      setSpecificInstructions('');
+      setSelectedImage(null);
+      setPreviewUrl((prev) => {
+        if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+        return null;
+      });
       if (currentLocation) {
         setMapCenter({ lat: currentLocation.lat, lng: currentLocation.lng });
         setSelectedPos({ lat: currentLocation.lat, lng: currentLocation.lng });
@@ -135,10 +156,10 @@ export const LocationPickerModal = ({
     };
   }, [isOpen]);
 
-  // Clean up preview URL
+  // Clean up blob preview URL
   useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (previewUrl && previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
 
@@ -146,14 +167,16 @@ export const LocationPickerModal = ({
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       setSelectedImage(file);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setExistingImageUrl(undefined);
+      if (previewUrl && previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(URL.createObjectURL(file));
     }
   };
 
   const removeImage = () => {
     setSelectedImage(null);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setExistingImageUrl(undefined);
+    if (previewUrl && previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -396,12 +419,72 @@ export const LocationPickerModal = ({
   const handleCancelClose = () => {
     if (isUploading) return;
     setHasPickedNewPoint(false);
+    setEditingLocationId(null);
+    setExistingImageUrl(undefined);
+    setConfirmClearAll(false);
     setGpsStatus(null);
     setLandmarkError(null);
     setOutsideTapNotice(false);
     setSpecificInstructions('');
     removeImage();
     onClose();
+  };
+
+  const handleStartEdit = (loc: SavedLocation) => {
+    setEditingLocationId(loc.id);
+    setConfirmClearAll(false);
+    setGpsStatus(null);
+    setLandmarkError(null);
+    setOutsideTapNotice(false);
+    prevIdlePosRef.current = { lat: loc.lat, lng: loc.lng };
+    setMapCenter({ lat: loc.lat, lng: loc.lng });
+    setSelectedPos({ lat: loc.lat, lng: loc.lng });
+    setAddressText(loc.address || '');
+    setValue(loc.address || '', false);
+    setSpecificInstructions(loc.specificInstructions || '');
+    setSelectedImage(null);
+    setExistingImageUrl(loc.imageUrl || undefined);
+    setPreviewUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return loc.imageUrl || null;
+    });
+    if (mapRef.current) {
+      mapRef.current.panTo({ lat: loc.lat, lng: loc.lng });
+      mapRef.current.setZoom(16);
+    }
+    window.setTimeout(() => {
+      landmarkSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.setTimeout(() => landmarkInputRef.current?.focus(), 180);
+    }, 150);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingLocationId(null);
+    setExistingImageUrl(undefined);
+    setSpecificInstructions('');
+    setLandmarkError(null);
+    setHasPickedNewPoint(false);
+    removeImage();
+  };
+
+  const handleDeleteSaved = (id: string) => {
+    if (editingLocationId === id) {
+      handleCancelEdit();
+    }
+    removeSavedLocation(id);
+  };
+
+  const handleClearAllDestinations = () => {
+    clearSavedLocations();
+    setEditingLocationId(null);
+    setExistingImageUrl(undefined);
+    setConfirmClearAll(false);
+    setHasPickedNewPoint(false);
+    setSpecificInstructions('');
+    setAddressText('');
+    setValue('', false);
+    setLandmarkError(null);
+    removeImage();
   };
 
   const handleSaveLocation = async (e?: React.FormEvent) => {
@@ -424,7 +507,7 @@ export const LocationPickerModal = ({
     }
 
     setLandmarkError(null);
-    let imageUrl = undefined;
+    let imageUrl: string | undefined = existingImageUrl;
     if (selectedImage) {
       setIsUploading(true);
       try {
@@ -436,7 +519,7 @@ export const LocationPickerModal = ({
       }
     }
 
-    const newLocation = {
+    const locationData = {
       address: addressText || 'Custom Map Location',
       lat: selectedPos.lat,
       lng: selectedPos.lng,
@@ -444,9 +527,16 @@ export const LocationPickerModal = ({
       imageUrl,
     };
 
-    addSavedLocation(newLocation);
+    if (editingLocationId) {
+      updateSavedLocation(editingLocationId, locationData, true);
+    } else {
+      addSavedLocation(locationData);
+    }
 
     setHasPickedNewPoint(false);
+    setEditingLocationId(null);
+    setExistingImageUrl(undefined);
+    setConfirmClearAll(false);
     setGpsStatus(null);
     setOutsideTapNotice(false);
     setSpecificInstructions('');
@@ -457,6 +547,9 @@ export const LocationPickerModal = ({
   const handleQuickSelect = (loc: SavedLocation) => {
     setCurrentLocation(loc);
     setHasPickedNewPoint(false);
+    setEditingLocationId(null);
+    setExistingImageUrl(undefined);
+    setConfirmClearAll(false);
     setGpsStatus(null);
     setLandmarkError(null);
     setOutsideTapNotice(false);
@@ -496,33 +589,135 @@ export const LocationPickerModal = ({
           {/* Quick Select Saved Locations */}
           {savedLocations.length > 0 && (
             <div className="space-y-2.5">
-              <label className="text-xs font-extrabold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5" /> Recent Locations
-              </label>
-              <div className="flex gap-3 overflow-x-auto pb-2 snap-x hide-scrollbar scrollbar-none" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
-                {savedLocations.map((loc) => (
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-extrabold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5" />
+                  <span>Saved Destinations</span>
+                  <span className="notranslate text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-muted text-foreground" translate="no">
+                    {savedLocations.length}
+                  </span>
+                </label>
+
+                {confirmClearAll ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-destructive">Clear all?</span>
+                    <button
+                      type="button"
+                      onClick={handleClearAllDestinations}
+                      className="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-destructive text-white hover:bg-destructive/90 transition-colors cursor-pointer"
+                    >
+                      Yes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(false)}
+                      className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-muted text-foreground hover:bg-accent dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
                   <button
-                    key={loc.id}
                     type="button"
-                    onClick={() => handleQuickSelect(loc)}
-                    className="snap-start shrink-0 w-[200px] text-left p-3 rounded-xl border border-border bg-card hover:border-primary hover:bg-primary/10 dark:hover:bg-primary/15 transition-all shadow-sm group cursor-pointer"
+                    onClick={() => setConfirmClearAll(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-muted-foreground hover:text-destructive transition-colors cursor-pointer px-2 py-0.5 rounded-md hover:bg-destructive/10"
+                    title="Clear all saved destinations"
                   >
-                    <div className="flex items-start gap-2">
-                      <div className="mt-0.5 bg-primary/10 p-1 rounded-full text-primary">
-                        <MapPin className="w-3.5 h-3.5" />
-                      </div>
-                      <div className="notranslate flex-1 min-w-0" translate="no">
-                        <p className="font-bold text-sm text-foreground truncate">
-                          {loc.specificInstructions?.trim() || loc.address}
-                        </p>
-                        <p className="text-xs text-muted-foreground truncate mt-0.5">
-                          {loc.specificInstructions?.trim() ? loc.address : 'Saved pin'}
-                        </p>
+                    <Trash2 className="w-3 h-3" />
+                    <span>Clear All</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-3 overflow-x-auto pb-2 snap-x hide-scrollbar scrollbar-none" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                {savedLocations.map((loc) => {
+                  const isEditingThis = editingLocationId === loc.id;
+                  const isActiveThis = currentLocation?.id === loc.id;
+                  return (
+                    <div
+                      key={loc.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleQuickSelect(loc)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleQuickSelect(loc);
+                        }
+                      }}
+                      className={`snap-start shrink-0 w-[220px] text-left p-3 rounded-xl border transition-all shadow-sm group cursor-pointer ${
+                        isEditingThis
+                          ? 'border-amber-500 bg-amber-500/10 ring-2 ring-amber-500/30'
+                          : isActiveThis
+                            ? 'border-primary bg-primary/10 dark:bg-primary/15'
+                            : 'border-border bg-card hover:border-primary hover:bg-primary/10 dark:hover:bg-primary/15'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <div className={`mt-0.5 p-1 rounded-full shrink-0 ${
+                          isEditingThis
+                            ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                            : 'bg-primary/10 text-primary'
+                        }`}>
+                          <MapPin className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="notranslate flex-1 min-w-0" translate="no">
+                          <p className="font-bold text-sm text-foreground truncate">
+                            {loc.specificInstructions?.trim() || loc.address}
+                          </p>
+                          <p className="text-xs text-muted-foreground truncate mt-0.5">
+                            {loc.specificInstructions?.trim() ? loc.address : 'Saved pin'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0 -mt-0.5 -mr-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleStartEdit(loc);
+                            }}
+                            title="Update this destination"
+                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                              isEditingThis
+                                ? 'bg-amber-500 text-white'
+                                : 'text-muted-foreground hover:text-primary hover:bg-primary/15'
+                            }`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteSaved(loc.id);
+                            }}
+                            title="Remove this destination"
+                            className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/15 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
+            </div>
+          )}
+
+          {editingLocationId && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs">
+              <div className="flex items-center gap-2 min-w-0 text-amber-800 dark:text-amber-300 font-bold">
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Updating saved destination — adjust pin or name &amp; save</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelEdit}
+                className="text-[11px] font-extrabold text-foreground hover:text-primary px-2 py-0.5 rounded-md bg-background/80 border border-border shrink-0 cursor-pointer"
+              >
+                New instead
+              </button>
             </div>
           )}
 
@@ -885,7 +1080,13 @@ export const LocationPickerModal = ({
               className="font-bold shadow-md gap-2 cursor-pointer"
             >
               {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {isUploading ? 'Uploading...' : 'Set Location'}
+              {isUploading ? (
+                <span key="uploading">Uploading...</span>
+              ) : editingLocationId ? (
+                <span key="update">Update Location</span>
+              ) : (
+                <span key="set">Set Location</span>
+              )}
             </Button>
           </div>
         </div>
