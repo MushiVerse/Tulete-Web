@@ -20,7 +20,9 @@ export type OrderStatus =
 export interface OrderItem {
   productId: string;
   name: string;
-  price: number;
+  price: number; // Unit item price excluding delivery fee
+  deliveryfee?: number; // Added delivery fee for this item line
+  total?: number; // Line total including both price and delivery fee
   quantity: number;
   imageUrl: string;
   cat?: string;
@@ -37,6 +39,9 @@ export interface OrderLocation {
 export interface Order extends BaseDocument {
   userId: string;
   items: OrderItem[];
+  price?: number; // Items subtotal excluding delivery fee
+  deliveryfee?: number; // Added delivery fee separately
+  total?: number; // Grand total capturing both price and delivery fee
   totalAmount: number;
   deliveryFee: number;
   status: OrderStatus;
@@ -145,7 +150,7 @@ function mapDocToOrder(id: string, data: any): Order {
     uname: data.uname || '',
     items: items,
     totalAmount: data.totalAmount ?? data.total ?? (data.price != null ? (typeof data.price === 'number' ? data.price : (parseFloat(data.price) || 0)) : 0),
-    deliveryFee: data.deliveryfee || 0,
+    deliveryFee: data.deliveryfee ?? data.deliveryFee ?? 0,
     status: data.deliveryDone ? 'Delivered' : (data.cancel ? 'Cancelled' : (data.status || 'Order Placed')),
     ordersts: Array.isArray(data.ordersts) ? data.ordersts : undefined,
     orderststime: Array.isArray(data.orderststime) ? data.orderststime : undefined,
@@ -213,11 +218,36 @@ class OrderService extends BaseFirestoreService<Order> {
       : doc(collection(db, targetCollection));
 
     const nowTimeStr = getFlutterTime();
+    const deliveryFeeVal = roundTZSPrice(data.deliveryfee ?? data.deliveryFee ?? 0);
+    const priceVal =
+      data.price !== undefined
+        ? roundTZSPrice(data.price)
+        : Math.max(0, roundTZSPrice((data.totalAmount || 0) - deliveryFeeVal));
+    const totalVal =
+      data.total !== undefined
+        ? roundTZSPrice(data.total)
+        : roundTZSPrice(priceVal + deliveryFeeVal);
 
     const payload = removeUndefinedFields({
       ...data,
-      totalAmount: roundTZSPrice(data.totalAmount || 0),
-      items: data.items ? data.items.map(i => ({ ...i, price: roundTZSPrice(i.price) })) : data.items,
+      price: priceVal,
+      deliveryfee: deliveryFeeVal,
+      deliveryFee: deliveryFeeVal,
+      total: totalVal,
+      totalAmount: totalVal,
+      items: data.items
+        ? data.items.map((i) => {
+            const unitPrice = roundTZSPrice(i.price || 0);
+            const itemFee = roundTZSPrice(i.deliveryfee || 0);
+            const qty = Math.round(i.quantity || 1);
+            return {
+              ...i,
+              price: unitPrice,
+              deliveryfee: itemFee,
+              total: i.total !== undefined ? roundTZSPrice(i.total) : roundTZSPrice(unitPrice * qty + itemFee),
+            };
+          })
+        : data.items,
       status: data.status && data.status !== 'Pending' ? data.status : 'Order Placed',
       ordersts: data.ordersts || ['Order Placed'],
       orderststime: data.orderststime || [nowTimeStr],
@@ -647,9 +677,14 @@ class OrderService extends BaseFirestoreService<Order> {
 
         const totalLaundryCount = laundryItems.reduce((acc, item) => acc + item.quantity, 0);
         const calculatedItemSum = laundryItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        const finalLaundryPrice = (order.totalAmount && order.totalAmount > 0)
-          ? roundTZSPrice(order.totalAmount)
-          : roundTZSPrice(calculatedItemSum + (order.deliveryFee || 0));
+        const finalLaundryDeliveryFee = roundTZSPrice(order.deliveryfee ?? order.deliveryFee ?? 0);
+        const finalLaundryPrice =
+          order.price !== undefined
+            ? roundTZSPrice(order.price)
+            : order.totalAmount && order.totalAmount > 0
+              ? Math.max(0, roundTZSPrice(order.totalAmount - finalLaundryDeliveryFee))
+              : roundTZSPrice(calculatedItemSum);
+        const finalLaundryTotal = roundTZSPrice(finalLaundryPrice + finalLaundryDeliveryFee);
 
         const firstItem = laundryItems[0];
         const timestamp = String(Date.now() % 100000).padStart(5, '0');
@@ -686,7 +721,7 @@ class OrderService extends BaseFirestoreService<Order> {
           no: order.contactPhone || '0000000000',
           name: combinedName,
           price: finalLaundryPrice,
-          deliveryfee: 0,
+          deliveryfee: finalLaundryDeliveryFee,
           imgURL: toSingleImageUrl(firstItem.imageUrl),
           chose: true,
           quantity: 100,
@@ -694,7 +729,7 @@ class OrderService extends BaseFirestoreService<Order> {
           locationImgUrl: order.locationImgUrl || order.deliveryLocation?.locationImgUrl || '',
           count: totalLaundryCount,
           store: order.storeName || 'Tulete Laundry',
-          total: finalLaundryPrice,
+          total: finalLaundryTotal,
           irondelivery: isIron,
           packagepickup: isPackage,
           express: isExpress,
@@ -736,8 +771,9 @@ class OrderService extends BaseFirestoreService<Order> {
           orderststime: [getFlutterTime()],
           paid: true,
           price: finalLaundryPrice.toString(),
-          total: finalLaundryPrice,
-          totalAmount: finalLaundryPrice,
+          deliveryfee: finalLaundryDeliveryFee,
+          total: finalLaundryTotal,
+          totalAmount: finalLaundryTotal,
           quantity: totalLaundryCount,
           uname: order.uname || 'Web User',
           email: order.email || 'web@tulete.net',
@@ -780,7 +816,10 @@ class OrderService extends BaseFirestoreService<Order> {
           // Product orders (not food nor laundry)
           finalDeliveryTime = 'Product';
         }
-        const lineTotal = item.price * item.quantity;
+        const unitPrice = roundTZSPrice(item.price || 0);
+        const qty = Math.round(item.quantity || 1);
+        const itemDeliveryFee = isPickUp ? 0 : roundTZSPrice(item.deliveryfee ?? 0);
+        const lineTotal = roundTZSPrice(unitPrice * qty + itemDeliveryFee);
         const itemDocId = `${item.productId || 'item'}_${webOrderId}`;
         const rawCat = (item as any).cat || (item as any).category || '';
 
@@ -791,16 +830,16 @@ class OrderService extends BaseFirestoreService<Order> {
           uname: order.uname || 'Web User',
           no: order.contactPhone || '0000000000',
           name: item.name || 'Unknown Item',
-          price: Math.round(item.price || 0),
-          deliveryfee: 0,
+          price: unitPrice,
+          deliveryfee: itemDeliveryFee,
           imgURL: toSingleImageUrl(item.imageUrl),
           chose: true,
           quantity: 100,
           location: resolveDeliveryLocationString(order.deliveryLocation),
           locationImgUrl: order.locationImgUrl || order.deliveryLocation?.locationImgUrl || '',
-          count: Math.round(item.quantity || 1),
+          count: qty,
           store: order.storeName || 'Tulete Store',
-          total: Math.round(lineTotal || 0),
+          total: lineTotal,
           irondelivery: false,
           packagepickup: isPickUp,
           express: false,

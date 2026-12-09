@@ -1,7 +1,7 @@
 import { formatPrice, roundTZSPrice } from '../../../shared/utils/formatPrice';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useCartStore, getStoreDeliveryFee, isLaundryItem, isFoodItem, isProductItem } from '../store/useCartStore';
+import { useCartStore, calculateItemTotal, isLaundryItem, isFoodItem, isProductItem } from '../store/useCartStore';
 import { orderService, Order } from '../../orders/services/orderService';
 import { Button } from '../../../shared/components/ui/Button';
 import { Card } from '../../../shared/components/ui/Card';
@@ -50,7 +50,7 @@ const DEFAULT_CENTER: SavedLocation = { id: 'default', lat: -6.1630, lng: 35.751
 export const CheckoutPage = () => {
   const navigate = useNavigate();
   const { user, savedPhoneNumber, savePhoneNumber } = useAuthStore();
-  const { items, getTotals, clearCart, removeSelectedItems, laundryPreferences, getDynamicItemPrices } = useCartStore();
+  const { items, getTotals, clearCart, removeSelectedItems, laundryPreferences, laundryRatios, getDynamicItemPrices } = useCartStore();
   const selectedItems = items.filter((i) => i.isSelected !== false);
   const { subtotal, total, deliveryFee, expressFee = 0, pickupFee = 0, serviceFee = 0 } = getTotals();
 
@@ -181,7 +181,6 @@ export const CheckoutPage = () => {
       });
 
       const createdOrderIds: string[] = [];
-      const numGroups = Object.keys(storeGroups).length;
 
       const orderPaymentMethod: Order['paymentMethod'] = 
         paymentMethodType === 'CARD' ? 'Card' : (paymentMethodType === 'MOBILE_MONEY' ? 'M-Pesa' : 'Cash');
@@ -191,60 +190,74 @@ export const CheckoutPage = () => {
         const group = storeGroups[groupKey];
         const isLaundryGroup = group.isLaundry;
 
-        const groupSubtotal = group.items.reduce((sum, item) => {
-          const rowTotal = dynamicPrices[item.productId] ?? (item.price * item.quantity);
-          return sum + rowTotal;
-        }, 0);
+        const mappedItems = group.items.map(item => {
+          const baseItemTotal = calculateItemTotal(item, laundryRatios || undefined);
+          const rowTotal = dynamicPrices[item.productId] ?? baseItemTotal;
+          const isPickUp = item.isDeliverySelected === false || (item as any).packagepickup === true;
+          const rawItemDeliveryFee = (isLaundryGroup || isPickUp)
+            ? 0
+            : Math.max(0, Math.round(rowTotal - baseItemTotal));
 
+          const baseUnitPrice = item.quantity > 0
+            ? roundTZSPrice(baseItemTotal / item.quantity)
+            : roundTZSPrice((item as any).basePrice ?? item.price);
+          const itemDeliveryFee = roundTZSPrice(rawItemDeliveryFee);
+          const itemLineTotal = roundTZSPrice(baseUnitPrice * item.quantity + itemDeliveryFee);
+
+          const isFd = isFoodItem(item);
+          const isProd = isProductItem(item);
+
+          let slotValue: string;
+          if (isPickUp) {
+            slotValue = 'Pickup';
+          } else if (isProd) {
+            slotValue = 'Product';
+          } else if (isFd) {
+            const hour = new Date().getHours();
+            const bVal = String((item as any).brand || (item as any).pbrand || (item as any).FBrand || (item as any).LBrand || '').toLowerCase().trim();
+            const defaultFoodSlot = bVal === 'now' ? 'ASAP' : (hour < 15 ? 'Lunch' : 'Dinner');
+            slotValue = (item as any).deliverySlot || defaultFoodSlot;
+          } else {
+            slotValue = 'Product';
+          }
+
+          return {
+            productId: item.productId,
+            name: item.name,
+            price: baseUnitPrice,
+            deliveryfee: itemDeliveryFee,
+            total: itemLineTotal,
+            quantity: item.quantity,
+            imageUrl: item.imageUrl || '',
+            cat: isProd ? 'Product' : (item.cat || (item as any).category || ''),
+            deliverySlot: slotValue,
+            isDeliverySelected: item.isDeliverySelected,
+            packagepickup: (item as any).packagepickup ?? (item.isDeliverySelected === false),
+            ironingSelected: (item as any).ironingSelected || false,
+            packagingSelected: (item as any).packagingSelected || false,
+            vipSelected: (item as any).vipSelected || false,
+          };
+        });
+
+        const groupBaseItemsSum = mappedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
         const groupDeliveryFee = isLaundryGroup
-          ? Math.round(computedDeliveryFee / numGroups)
-          : getStoreDeliveryFee(group.items, selectedLocation);
-        const groupExtraLaundryCharges = isLaundryGroup ? (expressFee + pickupFee + serviceFee) : 0;
-        const groupTotalAmount = roundTZSPrice(groupSubtotal + groupExtraLaundryCharges);
+          ? roundTZSPrice(serviceFee + pickupFee)
+          : roundTZSPrice(mappedItems.reduce((sum, item) => sum + (item.deliveryfee || 0), 0));
+        const groupPriceExclDelivery = isLaundryGroup
+          ? roundTZSPrice(groupBaseItemsSum + expressFee)
+          : roundTZSPrice(groupBaseItemsSum);
+        const groupTotalAmount = roundTZSPrice(groupPriceExclDelivery + groupDeliveryFee);
 
         const orderPayload: Omit<Order, 'id' | 'createdAt' | 'updatedAt'> = {
           userId: user.id,
           email: user.email || '',
           uname: user.displayName || 'Web User',
-          items: group.items.map(item => {
-            const rowTotal = dynamicPrices[item.productId] ?? (item.price * item.quantity);
-            const unitPrice = item.quantity > 0 ? roundTZSPrice(rowTotal / item.quantity) : roundTZSPrice(item.price);
-            
-            const isPickUp = item.isDeliverySelected === false || (item as any).packagepickup === true;
-            const isFd = isFoodItem(item);
-            const isProd = isProductItem(item);
-
-            let slotValue: string;
-            if (isPickUp) {
-              slotValue = 'Pickup';
-            } else if (isProd) {
-              slotValue = 'Product';
-            } else if (isFd) {
-              const hour = new Date().getHours();
-              const bVal = String((item as any).brand || (item as any).pbrand || (item as any).FBrand || (item as any).LBrand || '').toLowerCase().trim();
-              const defaultFoodSlot = bVal === 'now' ? 'ASAP' : (hour < 15 ? 'Lunch' : 'Dinner');
-              slotValue = (item as any).deliverySlot || defaultFoodSlot;
-            } else {
-              slotValue = 'Product';
-            }
-
-            return {
-              productId: item.productId,
-              name: item.name,
-              price: unitPrice,
-              quantity: item.quantity,
-              imageUrl: item.imageUrl || '',
-              cat: isProd ? 'Product' : (item.cat || (item as any).category || ''),
-              deliverySlot: slotValue,
-              isDeliverySelected: item.isDeliverySelected,
-              packagepickup: (item as any).packagepickup ?? (item.isDeliverySelected === false),
-              ironingSelected: (item as any).ironingSelected || false,
-              packagingSelected: (item as any).packagingSelected || false,
-              vipSelected: (item as any).vipSelected || false,
-            };
-          }),
-          totalAmount: groupTotalAmount,
+          items: mappedItems,
+          price: groupPriceExclDelivery,
+          deliveryfee: groupDeliveryFee,
           deliveryFee: groupDeliveryFee,
+          total: groupTotalAmount,
+          totalAmount: groupTotalAmount,
           status: 'Pending',
           storeId: group.storeId,
           storeName: group.storeName,
