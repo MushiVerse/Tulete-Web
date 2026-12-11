@@ -3,14 +3,17 @@ import {
   Send, Users, CheckCircle2, AlertCircle, Phone, MapPin, Building2, 
   Sparkles, Copy, Check, RefreshCw, Search, Filter, Clock, Smartphone, 
   FileText, Trash2, History, Eye, ListChecks, UserCheck, MessageSquare, 
-  ChevronDown, ArrowRight, ShieldCheck, Info, X
+  ChevronDown, ArrowRight, ShieldCheck, Info, X, Pencil, UserPlus, Download,
+  AlertTriangle, MessageCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { toast } from 'sonner';
 import { useAdminTheme } from '../context/AdminThemeContext';
 import { AdminPagination } from '../components/AdminPagination';
 import { 
   adminSmsService, 
   Customer, 
+  CustomerInput,
   SMSCampaignLog, 
   calculateSMSSegments, 
   formatTanzanianPhone 
@@ -25,7 +28,23 @@ export const AdminCustomerSMSPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBranch, setSelectedBranch] = useState('all');
+  const [phoneValidityFilter, setPhoneValidityFilter] = useState<'all' | 'valid' | 'invalid'>('all');
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
+
+  // Customer CRUD Modal States
+  const [showCustomerModal, setShowCustomerModal] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [customerForm, setCustomerForm] = useState<CustomerInput>({
+    name: '',
+    phone: '',
+    address: '',
+    officeAttended: 'Main',
+    email: '',
+    notes: '',
+  });
+  const [isSavingCustomer, setIsSavingCustomer] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ ids: string[]; label: string } | null>(null);
+  const [isDeletingCustomer, setIsDeletingCustomer] = useState(false);
   
   // Audience Mode: 'all' | 'filtered' | 'manual'
   const [audienceMode, setAudienceMode] = useState<'all' | 'filtered' | 'manual'>('all');
@@ -112,7 +131,7 @@ export const AdminCustomerSMSPage: React.FC = () => {
     return Array.from(branches).sort();
   }, [customers]);
 
-  // Filtered customers based on search and branch
+  // Filtered customers based on search, branch, and phone validity
   const filteredCustomers = useMemo(() => {
     return customers.filter((customer) => {
       // Branch filter
@@ -123,6 +142,10 @@ export const AdminCustomerSMSPage: React.FC = () => {
         }
       }
 
+      // Phone validity filter
+      if (phoneValidityFilter === 'valid' && !customer.isValidPhone) return false;
+      if (phoneValidityFilter === 'invalid' && customer.isValidPhone) return false;
+
       // Search query filter
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase().trim();
@@ -131,15 +154,23 @@ export const AdminCustomerSMSPage: React.FC = () => {
       const formattedPhone = customer.formattedPhone.toLowerCase();
       const address = (customer.address || '').toLowerCase();
       const office = (customer.officeAttended || '').toLowerCase();
+      const email = (customer.email || '').toLowerCase();
 
-      return name.includes(q) || phone.includes(q) || formattedPhone.includes(q) || address.includes(q) || office.includes(q);
+      return (
+        name.includes(q) ||
+        phone.includes(q) ||
+        formattedPhone.includes(q) ||
+        address.includes(q) ||
+        office.includes(q) ||
+        email.includes(q)
+      );
     });
-  }, [customers, selectedBranch, searchQuery]);
+  }, [customers, selectedBranch, phoneValidityFilter, searchQuery]);
 
   // Reset pagination on filter change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, selectedBranch, audienceMode]);
+  }, [searchQuery, selectedBranch, phoneValidityFilter, audienceMode]);
 
   // Parse manual phone numbers
   const manualRecipients = useMemo(() => {
@@ -235,6 +266,120 @@ export const AdminCustomerSMSPage: React.FC = () => {
 
   const handleInsertPlaceholder = (placeholder: string) => {
     setMessageText((prev) => prev + placeholder);
+  };
+
+  // Customer Management CRUD Handlers
+  const openAddCustomerModal = () => {
+    setEditingCustomer(null);
+    setCustomerForm({
+      name: '',
+      phone: '',
+      address: '',
+      officeAttended: selectedBranch !== 'all' ? selectedBranch : (branchList[0] || 'Main'),
+      email: '',
+      notes: '',
+    });
+    setShowCustomerModal(true);
+  };
+
+  const openEditCustomerModal = (customer: Customer) => {
+    setEditingCustomer(customer);
+    setCustomerForm({
+      name: customer.name === 'Unnamed Customer' ? '' : customer.name,
+      phone: customer.phone || '',
+      address: customer.address && customer.address !== 'N/A' ? customer.address : '',
+      officeAttended: customer.officeAttended || 'Main',
+      email: customer.email || '',
+      notes: customer.notes || '',
+    });
+    setShowCustomerModal(true);
+  };
+
+  const handleSaveCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerForm.name.trim()) {
+      toast.error('Please enter customer name.');
+      return;
+    }
+    if (!customerForm.phone.trim()) {
+      toast.error('Please enter customer phone number.');
+      return;
+    }
+
+    setIsSavingCustomer(true);
+    try {
+      if (editingCustomer) {
+        await adminSmsService.updateCustomer(editingCustomer.id, customerForm);
+        toast.success(`Updated "${customerForm.name.trim()}" successfully!`);
+      } else {
+        await adminSmsService.addCustomer(customerForm);
+        toast.success(`Added "${customerForm.name.trim()}" to customers!`);
+      }
+      setShowCustomerModal(false);
+      setEditingCustomer(null);
+    } catch (err: any) {
+      console.error('Failed to save customer:', err);
+      toast.error(`Failed to save customer: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsSavingCustomer(false);
+    }
+  };
+
+  const handleConfirmDeleteCustomer = async () => {
+    if (!deleteTarget || deleteTarget.ids.length === 0) return;
+    setIsDeletingCustomer(true);
+    try {
+      if (deleteTarget.ids.length === 1) {
+        await adminSmsService.deleteCustomer(deleteTarget.ids[0]);
+      } else {
+        await adminSmsService.deleteCustomersBulk(deleteTarget.ids);
+      }
+      setSelectedCustomerIds((prev) => {
+        const next = new Set(prev);
+        deleteTarget.ids.forEach((id) => next.delete(id));
+        return next;
+      });
+      toast.success(
+        deleteTarget.ids.length === 1
+          ? `Deleted "${deleteTarget.label}"`
+          : `Deleted ${deleteTarget.ids.length} customers`
+      );
+      setDeleteTarget(null);
+    } catch (err: any) {
+      console.error('Failed to delete customer(s):', err);
+      toast.error(`Delete failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsDeletingCustomer(false);
+    }
+  };
+
+  const handleExportCustomersCsv = () => {
+    const rows = [
+      ['Name', 'Phone', 'Formatted (255)', 'Valid', 'Office / Branch', 'Place / Address', 'Email', 'Notes'],
+      ...filteredCustomers.map((c) => [
+        c.name,
+        c.phone,
+        c.formattedPhone,
+        c.isValidPhone ? 'Yes' : 'No',
+        c.officeAttended || '',
+        c.address || '',
+        c.email || '',
+        c.notes || '',
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((cell) => `"${String(cell || '').replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `tulete-customers-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${filteredCustomers.length} customers to CSV`);
   };
 
   // Preview sample calculation
@@ -340,6 +485,26 @@ export const AdminCustomerSMSPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={openAddCustomerModal}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-all shadow-md shadow-amber-500/20 cursor-pointer active:scale-95"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Add Customer</span>
+          </button>
+
+          <button
+            onClick={handleExportCustomersCsv}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
+              isDark 
+                ? 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-200' 
+                : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700 shadow-xs'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Export CSV</span>
+          </button>
+
           <button
             onClick={handleOpenHistory}
             className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
@@ -528,15 +693,15 @@ export const AdminCustomerSMSPage: React.FC = () => {
             ) : (
               /* If in 'all' or 'filtered' mode: Table with search, filters, selection */
               <div>
-                {/* Search & Branch Filter Bar */}
-                <div className="p-3 sm:p-4 border-b grid grid-cols-1 sm:grid-cols-12 gap-3">
-                  <div className="sm:col-span-7 relative">
+                {/* Search, Branch & Validity Filter Bar */}
+                <div className="p-3 sm:p-4 border-b grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <div className="sm:col-span-5 relative">
                     <Search className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${textMuted}`} />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search name, phone, branch, address..."
+                      placeholder="Search name, phone, branch, place..."
                       className={`w-full pl-9 pr-8 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/30 ${inputBg}`}
                     />
                     {searchQuery && (
@@ -549,12 +714,12 @@ export const AdminCustomerSMSPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="sm:col-span-5 flex items-center gap-2">
-                    <Filter className={`w-4 h-4 shrink-0 ${textMuted}`} />
+                  <div className="sm:col-span-4 flex items-center gap-1.5">
+                    <Filter className={`w-3.5 h-3.5 shrink-0 ${textMuted}`} />
                     <select
                       value={selectedBranch}
                       onChange={(e) => setSelectedBranch(e.target.value)}
-                      className={`w-full py-2 px-3 rounded-xl border text-xs font-extrabold focus:outline-none ${
+                      className={`w-full py-2 px-2.5 rounded-xl border text-xs font-extrabold focus:outline-none ${
                         isDark ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-slate-300 text-slate-900'
                       }`}
                     >
@@ -569,13 +734,27 @@ export const AdminCustomerSMSPage: React.FC = () => {
                       })}
                     </select>
                   </div>
+
+                  <div className="sm:col-span-3">
+                    <select
+                      value={phoneValidityFilter}
+                      onChange={(e) => setPhoneValidityFilter(e.target.value as 'all' | 'valid' | 'invalid')}
+                      className={`w-full py-2 px-2.5 rounded-xl border text-xs font-extrabold focus:outline-none ${
+                        isDark ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                    >
+                      <option value="all">All Numbers</option>
+                      <option value="valid">Valid 255 ({validPhonesCount})</option>
+                      <option value="invalid">Invalid ({totalCustomersCount - validPhonesCount})</option>
+                    </select>
+                  </div>
                 </div>
 
                 {/* Quick Selection Toolbar */}
                 <div className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
                   isDark ? 'bg-zinc-950/20 border-zinc-800' : 'bg-slate-100/60 border-slate-200'
                 }`}>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={handleSelectAllFiltered}
                       className="font-bold text-amber-500 hover:underline cursor-pointer"
@@ -587,16 +766,29 @@ export const AdminCustomerSMSPage: React.FC = () => {
                       onClick={handleSelectPage}
                       className={`font-bold hover:underline cursor-pointer ${textMuted}`}
                     >
-                      Select Current Page ({paginatedCustomers.length})
+                      Select Page ({paginatedCustomers.length})
                     </button>
                     {selectedCustomerIds.size > 0 && (
                       <>
                         <span className={textMuted}>•</span>
                         <button
                           onClick={handleClearSelection}
-                          className="font-bold text-red-500 hover:underline cursor-pointer"
+                          className={`font-bold hover:underline cursor-pointer ${textMuted}`}
                         >
-                          Clear Selection ({selectedCustomerIds.size})
+                          Clear ({selectedCustomerIds.size})
+                        </button>
+                        <span className={textMuted}>•</span>
+                        <button
+                          onClick={() =>
+                            setDeleteTarget({
+                              ids: Array.from(selectedCustomerIds),
+                              label: `${selectedCustomerIds.size} selected customers`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 font-extrabold text-rose-500 hover:underline cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Delete Selected ({selectedCustomerIds.size})
                         </button>
                       </>
                     )}
@@ -636,20 +828,21 @@ export const AdminCustomerSMSPage: React.FC = () => {
                         <th className="p-3">Customer</th>
                         <th className="p-3">Phone Number</th>
                         <th className="p-3">Office / Branch</th>
-                        <th className="p-3">Location</th>
+                        <th className="p-3">Place / Address</th>
+                        <th className="p-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className={`divide-y ${isDark ? 'divide-zinc-800/60' : 'divide-slate-200/80'}`}>
                       {isLoading ? (
                         <tr>
-                          <td colSpan={5} className="p-8 text-center">
+                          <td colSpan={6} className="p-8 text-center">
                             <RefreshCw className="w-6 h-6 animate-spin mx-auto text-amber-500 mb-2" />
                             <p className={textMuted}>Loading customers from Firestore...</p>
                           </td>
                         </tr>
                       ) : paginatedCustomers.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="p-8 text-center">
+                          <td colSpan={6} className="p-8 text-center">
                             <p className={`font-bold ${textPrimary}`}>No customers match your criteria.</p>
                             <p className={`text-xs mt-1 ${textMuted}`}>Try adjusting your search query or branch filter.</p>
                           </td>
@@ -689,11 +882,13 @@ export const AdminCustomerSMSPage: React.FC = () => {
                                   }`}>
                                     {customer.name.charAt(0).toUpperCase() || 'C'}
                                   </div>
-                                  <div>
-                                    <p className={`font-bold truncate max-w-[140px] sm:max-w-[180px] ${textPrimary}`}>
+                                  <div className="min-w-0">
+                                    <p className={`font-bold truncate max-w-[130px] sm:max-w-[160px] ${textPrimary}`}>
                                       {customer.name}
                                     </p>
-                                    <span className={`text-[10px] font-mono ${textMuted}`}>ID: {customer.id.slice(0, 10)}</span>
+                                    <span className={`text-[10px] font-mono block truncate max-w-[130px] ${textMuted}`}>
+                                      {customer.email || `ID: ${customer.id.slice(0, 10)}`}
+                                    </span>
                                   </div>
                                 </div>
                               </td>
@@ -739,6 +934,66 @@ export const AdminCustomerSMSPage: React.FC = () => {
                                 <span className={`truncate max-w-[120px] inline-block ${textMuted}`} title={customer.address}>
                                   {customer.address || '—'}
                                 </span>
+                              </td>
+                              <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
+                                <div className="inline-flex items-center gap-0.5">
+                                  <button
+                                    onClick={() => openEditCustomerModal(customer)}
+                                    title="Edit Customer (Name, Phone, Place, Branch)"
+                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                      isDark
+                                        ? 'text-zinc-300 hover:text-blue-400 hover:bg-blue-500/15'
+                                        : 'text-slate-600 hover:text-blue-600 hover:bg-blue-50'
+                                    }`}
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  {customer.isValidPhone && (
+                                    <>
+                                      <button
+                                        onClick={() => {
+                                          setSelectedCustomerIds(new Set([customer.id]));
+                                          setAudienceMode('filtered');
+                                          toast.info(`Targeted ${customer.name} for SMS`);
+                                        }}
+                                        title="Target only this customer for SMS"
+                                        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                          isDark
+                                            ? 'text-zinc-300 hover:text-amber-400 hover:bg-amber-500/15'
+                                            : 'text-slate-600 hover:text-amber-600 hover:bg-amber-50'
+                                        }`}
+                                      >
+                                        <Send className="w-3.5 h-3.5" />
+                                      </button>
+                                      <a
+                                        href={`https://wa.me/${customer.formattedPhone}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Message on WhatsApp"
+                                        className={`p-1.5 rounded-lg transition-colors ${
+                                          isDark
+                                            ? 'text-zinc-300 hover:text-emerald-400 hover:bg-emerald-500/15'
+                                            : 'text-slate-600 hover:text-emerald-600 hover:bg-emerald-50'
+                                        }`}
+                                      >
+                                        <MessageCircle className="w-3.5 h-3.5" />
+                                      </a>
+                                    </>
+                                  )}
+                                  <button
+                                    onClick={() =>
+                                      setDeleteTarget({ ids: [customer.id], label: customer.name })
+                                    }
+                                    title="Delete Customer"
+                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                      isDark
+                                        ? 'text-zinc-400 hover:text-rose-400 hover:bg-rose-500/15'
+                                        : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'
+                                    }`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1197,6 +1452,182 @@ export const AdminCustomerSMSPage: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Add / Edit Customer Modal */}
+      {showCustomerModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden ${
+              isDark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-slate-200'
+            }`}
+          >
+            <div className={`px-5 py-4 border-b flex items-center justify-between ${isDark ? 'border-zinc-800' : 'border-slate-200'}`}>
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-500/15 text-amber-500">
+                  {editingCustomer ? <Pencil className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+                </div>
+                <div>
+                  <h3 className={`text-base font-black ${textPrimary}`}>
+                    {editingCustomer ? 'Update Customer Info' : 'Add New Customer'}
+                  </h3>
+                  <p className={`text-xs ${textMuted}`}>
+                    {editingCustomer ? `Document ID: ${editingCustomer.id}` : 'Saved directly to Firestore customers collection'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowCustomerModal(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCustomer} className="p-5 space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className={`block font-bold mb-1 ${textPrimary}`}>Customer Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={customerForm.name}
+                    onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
+                    placeholder="e.g. Amina Bakari"
+                    className={`w-full px-3 py-2 rounded-xl border font-medium ${inputBg}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-bold mb-1 ${textPrimary}`}>Phone Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={customerForm.phone}
+                    onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })}
+                    placeholder="0757XXXXXX or 255757XXXXXX"
+                    className={`w-full px-3 py-2 rounded-xl border font-mono ${inputBg}`}
+                  />
+                  {customerForm.phone.trim() && (() => {
+                    const { formatted, isValid } = formatTanzanianPhone(customerForm.phone);
+                    return (
+                      <p className={`text-[10px] mt-1 font-bold ${isValid ? 'text-emerald-500' : 'text-rose-500'}`}>
+                        {isValid ? `✓ Valid SMS number: ${formatted}` : 'Invalid Tanzanian format (needs 06/07 or 255)'}
+                      </p>
+                    );
+                  })()}
+                </div>
+                <div>
+                  <label className={`block font-bold mb-1 ${textPrimary}`}>Place / Address</label>
+                  <input
+                    type="text"
+                    value={customerForm.address || ''}
+                    onChange={(e) => setCustomerForm({ ...customerForm, address: e.target.value })}
+                    placeholder="e.g. Makole, Near NSSF Office"
+                    className={`w-full px-3 py-2 rounded-xl border font-medium ${inputBg}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block font-bold mb-1 ${textPrimary}`}>Office / Branch</label>
+                  <input
+                    list="sms-branches-datalist"
+                    value={customerForm.officeAttended || ''}
+                    onChange={(e) => setCustomerForm({ ...customerForm, officeAttended: e.target.value })}
+                    placeholder="e.g. Makole, Humanity, Main"
+                    className={`w-full px-3 py-2 rounded-xl border font-medium ${inputBg}`}
+                  />
+                  <datalist id="sms-branches-datalist">
+                    {branchList.map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div>
+                <label className={`block font-bold mb-1 ${textPrimary}`}>Email (Optional)</label>
+                <input
+                  type="email"
+                  value={customerForm.email || ''}
+                  onChange={(e) => setCustomerForm({ ...customerForm, email: e.target.value })}
+                  placeholder="customer@example.com"
+                  className={`w-full px-3 py-2 rounded-xl border font-medium ${inputBg}`}
+                />
+              </div>
+
+              <div>
+                <label className={`block font-bold mb-1 ${textPrimary}`}>Notes (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={customerForm.notes || ''}
+                  onChange={(e) => setCustomerForm({ ...customerForm, notes: e.target.value })}
+                  placeholder="Any customer preference or extra address notes..."
+                  className={`w-full px-3 py-2 rounded-xl border font-medium ${inputBg}`}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCustomerModal(false)}
+                  className={`px-4 py-2 rounded-xl font-bold border cursor-pointer ${
+                    isDark ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCustomer}
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-md cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingCustomer ? 'Saving...' : editingCustomer ? 'Save Changes' : 'Add Customer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Customer(s) Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${
+              isDark ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-slate-200'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-500 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className={`text-base font-black ${textPrimary}`}>Confirm Deletion</h3>
+                <p className={`text-xs mt-1 ${textMuted}`}>
+                  Permanently delete <strong className={textPrimary}>{deleteTarget.label}</strong> from Firestore{' '}
+                  <code className="text-amber-500 font-mono">customers</code>? This cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                  isDark ? 'border-zinc-700 text-zinc-300' : 'border-slate-300 text-slate-700'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                disabled={isDeletingCustomer}
+                onClick={handleConfirmDeleteCustomer}
+                className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingCustomer ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

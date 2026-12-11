@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { 
   LayoutDashboard, Search, ShoppingBag, ShoppingCart, Activity, LogOut, 
   ShieldCheck, Menu, X, ExternalLink, ChevronRight, Sun, Moon, Sparkles, XCircle,
-  MessageSquare
+  MessageSquare, Users
 } from 'lucide-react';
 import { adminAuthService } from '../services/adminAuthService';
 import { auth } from '../../../core/firebase/config';
@@ -25,6 +25,12 @@ const AdminLayoutContent: React.FC = () => {
       exact: true,
       icon: LayoutDashboard,
       desc: 'KPI metrics & traffic summary',
+    },
+    {
+      title: 'Users & Roles',
+      path: '/admin/users',
+      icon: Users,
+      desc: 'Manage users, UsersandRoles & userCreds',
     },
     {
       title: 'Orders Management',

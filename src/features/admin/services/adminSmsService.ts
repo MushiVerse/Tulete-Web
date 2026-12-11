@@ -1,7 +1,12 @@
 import { 
   collection, 
+  doc,
   getDocs, 
   addDoc, 
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
   query, 
   orderBy, 
   limit, 
@@ -24,7 +29,18 @@ export interface Customer {
   isValidPhone: boolean;
   address?: string;
   officeAttended?: string;
+  email?: string;
+  notes?: string;
   lastUpdated?: any;
+}
+
+export interface CustomerInput {
+  name: string;
+  phone: string;
+  address?: string;
+  officeAttended?: string;
+  email?: string;
+  notes?: string;
 }
 
 export interface SMSCampaignLog {
@@ -103,8 +119,10 @@ export const adminSmsService = {
             phone: rawPhone,
             formattedPhone: formatted,
             isValidPhone: isValid,
-            address: address || 'N/A',
+            address: address || '',
             officeAttended: officeAttended || 'Main',
+            email: (data.email || '').toString().trim(),
+            notes: (data.notes || data.instructions || '').toString().trim(),
             lastUpdated: data.lastUpdated || data.time || null,
           });
         });
@@ -143,8 +161,10 @@ export const adminSmsService = {
           phone: rawPhone,
           formattedPhone: formatted,
           isValidPhone: isValid,
-          address: address || 'N/A',
+          address: address || '',
           officeAttended: officeAttended || 'Main',
+          email: (data.email || '').toString().trim(),
+          notes: (data.notes || data.instructions || '').toString().trim(),
           lastUpdated: data.lastUpdated || data.time || null,
         });
       });
@@ -154,6 +174,88 @@ export const adminSmsService = {
     } catch (e) {
       console.error('Failed to fetch customers:', e);
       throw e;
+    }
+  },
+
+  /**
+   * Add a new customer to the Firestore 'customers' collection.
+   */
+  async addCustomer(input: CustomerInput): Promise<string> {
+    const cleanPhone = input.phone.trim();
+    const cleanName = input.name.trim() || 'Unnamed Customer';
+    const cleanAddress = (input.address || '').trim();
+    const cleanOffice = (input.officeAttended || '').trim() || 'Main';
+    const cleanEmail = (input.email || '').trim().toLowerCase();
+    const cleanNotes = (input.notes || '').trim();
+
+    const payload: Record<string, any> = {
+      name: cleanName,
+      phone: cleanPhone,
+      address: cleanAddress,
+      location: cleanAddress,
+      officeAttended: cleanOffice,
+      branch: cleanOffice,
+      email: cleanEmail,
+      notes: cleanNotes,
+      time: new Date().toISOString(),
+      lastUpdated: serverTimestamp(),
+      createdBy: auth.currentUser?.email || auth.currentUser?.uid || 'Admin',
+    };
+
+    const digitsOnly = cleanPhone.replace(/[^\d]/g, '');
+    if (digitsOnly.length >= 9) {
+      const targetRef = doc(db, 'customers', cleanPhone);
+      await setDoc(targetRef, payload, { merge: true });
+      return cleanPhone;
+    }
+    const createdRef = await addDoc(collection(db, 'customers'), payload);
+    return createdRef.id;
+  },
+
+  /**
+   * Update an existing customer document in Firestore 'customers'.
+   */
+  async updateCustomer(id: string, input: CustomerInput): Promise<void> {
+    const cleanPhone = input.phone.trim();
+    const cleanName = input.name.trim() || 'Unnamed Customer';
+    const cleanAddress = (input.address || '').trim();
+    const cleanOffice = (input.officeAttended || '').trim() || 'Main';
+    const cleanEmail = (input.email || '').trim().toLowerCase();
+    const cleanNotes = (input.notes || '').trim();
+
+    const ref = doc(db, 'customers', id);
+    await updateDoc(ref, {
+      name: cleanName,
+      phone: cleanPhone,
+      address: cleanAddress,
+      location: cleanAddress,
+      officeAttended: cleanOffice,
+      branch: cleanOffice,
+      email: cleanEmail,
+      notes: cleanNotes,
+      lastUpdated: serverTimestamp(),
+      updatedBy: auth.currentUser?.email || auth.currentUser?.uid || 'Admin',
+    });
+  },
+
+  /**
+   * Delete a single customer document from Firestore 'customers'.
+   */
+  async deleteCustomer(id: string): Promise<void> {
+    await deleteDoc(doc(db, 'customers', id));
+  },
+
+  /**
+   * Bulk delete multiple customer documents from Firestore 'customers'.
+   */
+  async deleteCustomersBulk(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const CHUNK = 400;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const slice = ids.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      slice.forEach((id) => batch.delete(doc(db, 'customers', id)));
+      await batch.commit();
     }
   },
 
