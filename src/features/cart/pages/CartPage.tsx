@@ -29,7 +29,12 @@ const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, up
   const getDynamicItemPrices = useCartStore((state) => state.getDynamicItemPrices);
   const dynamicPrices = getDynamicItemPrices();
   const itemTotal = dynamicPrices[item.productId] ?? (item.price * item.quantity);
-  const isSelected = item.isSelected !== false;
+  const isOutOfStock = Boolean(item.isOutOfStock || item.maxQuantity === 0);
+  const isSelected = !isOutOfStock && item.isSelected !== false;
+  const hasPriceChanged =
+    typeof item.previousPrice === 'number' &&
+    item.previousPrice > 0 &&
+    Math.round(item.previousPrice) !== Math.round(item.basePrice ?? item.price);
 
   const targetId = item.baseProductId || item.productId || item.id || '';
   const { data: fetchedDoc } = useFirestoreDocument(
@@ -39,38 +44,72 @@ const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, up
   );
 
   return (
-    <Card className={`p-2.5 sm:p-3 flex gap-2.5 sm:gap-3 items-start sm:items-center bg-card border border-border shadow-xs hover:shadow-md transition-all group/item ${!isSelected ? 'opacity-60 bg-muted/40 border-dashed' : ''
+    <Card className={`p-2.5 sm:p-3 flex gap-2.5 sm:gap-3 items-start sm:items-center bg-card border shadow-xs hover:shadow-md transition-all group/item ${
+      isOutOfStock
+        ? 'border-destructive/60 bg-destructive/[0.04] dark:bg-destructive/[0.08] border-dashed opacity-85'
+        : !isSelected
+          ? 'border-border opacity-60 bg-muted/40 border-dashed'
+          : 'border-border'
       }`}>
       {/* Item Selection Checkbox */}
       <button
         type="button"
+        disabled={isOutOfStock}
         onClick={() => toggleSelectItem(item.productId, !isSelected)}
-        className={`w-4 h-4 sm:w-5 sm:h-5 rounded-md sm:rounded-lg border flex items-center justify-center transition-all shrink-0 self-center cursor-pointer ${isSelected
-            ? 'bg-primary border-primary text-primary-foreground shadow-xs scale-105'
-            : 'border-muted-foreground/40 bg-background hover:border-primary/60 hover:bg-primary/5'
+        className={`w-4 h-4 sm:w-5 sm:h-5 rounded-md sm:rounded-lg border flex items-center justify-center transition-all shrink-0 self-center ${
+          isOutOfStock
+            ? 'border-destructive/40 bg-destructive/10 text-destructive cursor-not-allowed'
+            : isSelected
+              ? 'bg-primary border-primary text-primary-foreground shadow-xs scale-105 cursor-pointer'
+              : 'border-muted-foreground/40 bg-background hover:border-primary/60 hover:bg-primary/5 cursor-pointer'
           }`}
-        title={isSelected ? `Unselect ${item.name}` : `Select ${item.name}`}
+        title={isOutOfStock ? `${item.name} is out of stock` : isSelected ? `Unselect ${item.name}` : `Select ${item.name}`}
       >
-        {isSelected && <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />}
+        {isOutOfStock ? (
+          <X className="w-3 h-3 stroke-[3]" />
+        ) : (
+          isSelected && <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
+        )}
       </button>
       {/* Item Image */}
       <img
         src={item.imageUrl || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=200"}
         alt={item.name}
-        className="w-12 h-12 sm:w-16 sm:h-16 rounded-md sm:rounded-lg object-cover bg-slate-100 flex-shrink-0"
+        className={`w-12 h-12 sm:w-16 sm:h-16 rounded-md sm:rounded-lg object-cover bg-slate-100 flex-shrink-0 ${isOutOfStock ? 'grayscale opacity-70' : ''}`}
       />
 
       {/* Item Details */}
       <div className="flex-1 min-w-0">
-        <h3 className="notranslate font-bold text-foreground truncate text-xs sm:text-sm mb-0.5" translate="no">{item.name}</h3>
+        <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+          <h3 className="notranslate font-bold text-foreground truncate text-xs sm:text-sm" translate="no">{item.name}</h3>
+          {hasPriceChanged && !isOutOfStock && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
+              Price updated
+            </span>
+          )}
+        </div>
 
-        {/* Left in stock indicator */}
-        {(() => {
+        {/* Stock / Out-of-stock live alert */}
+        {isOutOfStock ? (
+          <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold text-destructive bg-destructive/10 border border-destructive/30 px-2 py-1 rounded-lg my-1">
+            <span className="flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              Out of Stock (0 remaining)
+            </span>
+            <button
+              type="button"
+              onClick={() => removeFromCart(item.productId)}
+              className="underline font-black text-[10px] cursor-pointer shrink-0"
+            >
+              Remove
+            </button>
+          </div>
+        ) : (() => {
           const limit = item.maxQuantity ?? item.idadi;
           if (limit !== undefined && limit > 0) {
             return (
               <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mb-1 block">
-                {limit} left in stock
+                <span className="notranslate" translate="no">{limit}</span> left in stock
               </span>
             );
           }
@@ -79,9 +118,16 @@ const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, up
 
         <div className="flex items-center justify-between flex-wrap gap-1.5">
           {/* Price */}
-          <span className="notranslate font-extrabold text-foreground text-xs sm:text-sm" translate="no">
-            {formatPrice(itemTotal)} {currentLanguage.symbol || APP_SETTINGS.currency}
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="notranslate font-extrabold text-foreground text-xs sm:text-sm" translate="no">
+              {formatPrice(itemTotal)} {currentLanguage.symbol || APP_SETTINGS.currency}
+            </span>
+            {hasPriceChanged && (
+              <span className="notranslate text-[10px] font-semibold text-muted-foreground line-through" translate="no">
+                was {formatPrice(item.previousPrice)} {currentLanguage.symbol || APP_SETTINGS.currency}
+              </span>
+            )}
+          </div>
 
           {/* Quantity controls */}
           <div className="flex items-center gap-1 border border-border/80 dark:border-border rounded-lg p-0.5 bg-muted/80 dark:bg-muted/50 shadow-inner">
@@ -98,7 +144,9 @@ const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, up
             </span>
             <button
               type="button"
+              disabled={isOutOfStock}
               onClick={() => {
+                if (isOutOfStock) return;
                 const limit = item.maxQuantity ?? item.idadi;
                 if (limit !== undefined && limit > 0 && item.quantity >= limit) {
                   alert(`Cannot add more. Maximum available stock reached (${limit} left in stock).`);
@@ -106,8 +154,8 @@ const CartItemCard = ({ item, updateQuantity, removeFromCart, toggleDelivery, up
                 }
                 updateQuantity(item.productId, item.quantity + 1);
               }}
-              className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center text-foreground hover:text-primary hover:bg-background rounded-md transition-all shadow-xs active:scale-95 border border-border/40"
-              title="Increase quantity"
+              className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center text-foreground hover:text-primary hover:bg-background rounded-md transition-all shadow-xs active:scale-95 border border-border/40 disabled:opacity-40 disabled:cursor-not-allowed"
+              title={isOutOfStock ? "Out of stock" : "Increase quantity"}
             >
               <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
             </button>
@@ -271,7 +319,7 @@ export const CartPage = () => {
   const { isDark } = useThemeStore();
   const currentLanguage = useCurrencyLanguageStore((state) => state.currentLanguage);
   const t = useLanguageStore((state) => state.t);
-  const { items, updateQuantity, removeFromCart, clearCart, getTotals, toggleDelivery, toggleSelectItem, toggleSelectAll, laundryPreferences, setLaundryPreferences, updateLaundryItemConfig, applyLaundryServicesToAll, clearAllLaundryServices } = useCartStore();
+  const { items, updateQuantity, removeFromCart, removeOutOfStockItems, clearCart, getTotals, toggleDelivery, toggleSelectItem, toggleSelectAll, laundryPreferences, setLaundryPreferences, updateLaundryItemConfig, applyLaundryServicesToAll, clearAllLaundryServices } = useCartStore();
   const { currentLocation, savedLocations, setCurrentLocation, addSavedLocation, updateCurrentLocationLabel, removeSavedLocation, clearSavedLocations } = useLocationStore();
   const [totals, setTotals] = useState(getTotals());
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
@@ -322,8 +370,10 @@ export const CartPage = () => {
   }, [setLaundryPreferences]);
 
   const { subtotal, deliveryFee, expressFee, pickupFee, serviceFee, total, itemCount } = getTotals();
-  const selectedItems = items.filter((i) => i.isSelected !== false);
-  const allSelected = items.length > 0 && selectedItems.length === items.length;
+  const outOfStockItems = items.filter((i) => i.isOutOfStock || i.maxQuantity === 0);
+  const selectedItems = items.filter((i) => i.isSelected !== false && !i.isOutOfStock && i.maxQuantity !== 0);
+  const selectableItems = items.filter((i) => !i.isOutOfStock && i.maxQuantity !== 0);
+  const allSelected = selectableItems.length > 0 && selectedItems.length === selectableItems.length;
   const someSelected = selectedItems.length > 0 && !allSelected;
 
   const isLaundryOrder = selectedItems.some(i => (i as any).cat === 'Nguo');
@@ -444,6 +494,32 @@ export const CartPage = () => {
                 </button>
               </div>
             </div>
+
+            {/* Live Out-of-Stock Alert Banner */}
+            {outOfStockItems.length > 0 && (
+              <div className="p-3.5 rounded-2xl border border-destructive/40 bg-destructive/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-destructive">
+                      {outOfStockItems.length === 1
+                        ? `"${outOfStockItems[0].name}" is now out of stock (0 remaining)`
+                        : `${outOfStockItems.length} items in your cart are out of stock (0 remaining)`}
+                    </p>
+                    <p className="text-[11px] font-medium text-muted-foreground mt-0.5">
+                      Out-of-stock items were automatically unselected and cannot be checked out.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={removeOutOfStockItems}
+                  className="px-3 py-1.5 rounded-xl bg-destructive text-white text-xs font-extrabold hover:bg-destructive/90 transition-colors cursor-pointer shrink-0"
+                >
+                  Remove Out-of-Stock
+                </button>
+              </div>
+            )}
 
             {/* Minimized & Expandable Delivery Location Section */}
             <Card className="p-3.5 sm:p-4 border border-border shadow-sm shrink-0 transition-all rounded-2xl">

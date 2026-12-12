@@ -27,16 +27,32 @@ const CheckoutItemRow = ({ item }: { item: any }) => {
   const getDynamicItemPrices = useCartStore((state) => state.getDynamicItemPrices);
   const dynamicPrices = getDynamicItemPrices();
   const rowTotal = dynamicPrices[item.productId] ?? (item.price * item.quantity);
+  const isOutOfStock = Boolean(item.isOutOfStock || item.maxQuantity === 0);
+  const hasPriceChanged =
+    typeof item.previousPrice === 'number' &&
+    item.previousPrice > 0 &&
+    Math.round(item.previousPrice) !== Math.round(item.basePrice ?? item.price);
 
   return (
-    <div className="flex gap-3 items-center">
+    <div className={`flex gap-3 items-center ${isOutOfStock ? 'opacity-65' : ''}`}>
       <img
         src={item.imageUrl || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=100"}
         alt={item.name}
-        className="w-10 h-10 rounded object-cover bg-slate-100 flex-shrink-0"
+        className={`w-10 h-10 rounded object-cover bg-slate-100 flex-shrink-0 ${isOutOfStock ? 'grayscale' : ''}`}
       />
       <div className="flex-1 min-w-0">
-        <p className="notranslate font-semibold text-xs text-foreground truncate" translate="no">{item.name}</p>
+        <div className="flex items-center gap-1.5">
+          <p className="notranslate font-semibold text-xs text-foreground truncate" translate="no">{item.name}</p>
+          {isOutOfStock ? (
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-destructive/15 text-destructive shrink-0">
+              Out of Stock
+            </span>
+          ) : hasPriceChanged ? (
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400 shrink-0">
+              Updated
+            </span>
+          ) : null}
+        </div>
         <p className="text-[10px] text-muted-foreground">Qty: <span className="notranslate" translate="no">{item.quantity}</span></p>
       </div>
       <span className="notranslate font-bold text-xs text-foreground" translate="no">
@@ -55,6 +71,7 @@ export const CheckoutPage = () => {
   const { user, savedPhoneNumber, savePhoneNumber } = useAuthStore();
   const { items, getTotals, clearCart, removeSelectedItems, laundryPreferences, laundryRatios, getDynamicItemPrices } = useCartStore();
   const selectedItems = items.filter((i) => i.isSelected !== false);
+  const hasOutOfStockSelected = selectedItems.some((i) => i.isOutOfStock || i.maxQuantity === 0);
   const { subtotal, total, deliveryFee, expressFee = 0, pickupFee = 0, serviceFee = 0 } = getTotals();
 
   const isLaundryOrder = selectedItems.some(i => i.storeId === 'laundry' || i.storeName?.toLowerCase().includes('laundry') || i.isLaundry);
@@ -809,10 +826,17 @@ export const CheckoutPage = () => {
                 </button>
               </div>
 
+              {hasOutOfStockSelected && (
+                <div className="mb-4 p-3 rounded-xl border border-destructive/40 bg-destructive/10 text-xs font-bold text-destructive flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>One or more items just went out of stock (0 remaining). Please return to your cart to update your order.</span>
+                </div>
+              )}
+
               <Button
                 type="submit"
                 isLoading={isSubmitting}
-                disabled={isSubmitting || selectedItems.length === 0}
+                disabled={isSubmitting || selectedItems.length === 0 || hasOutOfStockSelected}
                 className="w-full py-6 text-base font-bold shadow-lg flex items-center justify-center gap-2"
               >
                 <Truck className="w-5 h-5 animate-pulse" />

@@ -14,11 +14,14 @@ import { PageContainer, ContentContainer } from '../../../shared/components/layo
 import { Badge } from '../../../shared/components/ui/Badge';
 import { 
   Search, Calendar, Clock, ShoppingBag, Eye, 
-  RotateCcw, AlertCircle, Phone, XCircle, ArrowRight, Sparkles, ChevronDown, ChevronUp, Layers, Shirt, MessageCircle
+  RotateCcw, AlertCircle, Phone, XCircle, ArrowRight, Sparkles, ChevronDown, ChevronUp, Layers, Shirt, MessageCircle, Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { toast } from 'sonner';
 import { APP_SETTINGS } from '@/core/config/settings';
 import { useThemeStore } from '../../../core/theme/useThemeStore';
+import { useCurrencyLanguageStore } from '../../../core/config/currencyStore';
+import { fetchLiveItemSnapshot } from '../../cart/hooks/useCartLiveSync';
 
 const STATUS_CONFIGS: Record<string, { color: string; dotColor: string; label: string; progress: number }> = {
   'Order Placed': { color: 'bg-amber-100 text-black border-amber-300 dark:bg-slate-900 dark:text-white dark:border-slate-700', dotColor: 'text-amber-500', label: 'Order Placed', progress: 15 },
@@ -440,6 +443,7 @@ export const OrdersPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [supportOrder, setSupportOrder] = useState<Order | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
 
   const toggleExpand = (orderId: string) => {
@@ -471,77 +475,166 @@ export const OrdersPage = () => {
     }
   };
 
-  const handleReorder = (order: Order) => {
-    const allProducts = productService.getMockProducts('all');
-    const allStores = storeService.getMockStores();
+  const handleReorder = async (order: Order) => {
+    if (reorderingId) return;
+    setReorderingId(order.id);
 
-    // 1. Restore exact delivery location from previous order
-    if (order.deliveryLocation && (order.deliveryLocation.address || order.deliveryLocation.lat)) {
-      useLocationStore.getState().setCurrentLocation({
-        id: Date.now().toString(),
-        address: order.deliveryLocation.address || 'Delivery Location',
-        lat: order.deliveryLocation.lat || 0,
-        lng: order.deliveryLocation.lng || 0,
-        specificInstructions: order.deliveryLocation.specificInstructions || order.notes || order.instructions || '',
-        lastUsedAt: Date.now(),
-      });
-    }
+    try {
+      const allProducts = productService.getMockProducts('all');
+      const allStores = storeService.getMockStores();
+      const currencySymbol =
+        useCurrencyLanguageStore.getState().currentLanguage?.symbol || APP_SETTINGS.currency;
 
-    // 2. Restore global laundry & order preferences from previous order
-    useCartStore.getState().setLaundryPreferences({
-      deliverytime: order.deliverytime || '',
-      instructions: order.notes || order.instructions || '',
-      globalExpressSelected: Boolean(order.express),
-    });
-
-    // 3. Add items with previous subservices carried over
-    (order.items || []).forEach((item) => {
-      const targetId = item.productId || (item as any).id || '';
-      const matchedProd = allProducts.find((p) => p.id === targetId);
-      const matchedStore = allStores.find(
-        (s) => s.id === order.storeId || s.id === (item as any).storeId || s.id === matchedProd?.storeId
-      );
-
-      const resolvedStoreId = matchedProd?.storeId || matchedStore?.id || order.storeId || 's1';
-      let resolvedStoreName =
-        matchedProd?.store ||
-        matchedStore?.name ||
-        (order.storeName && order.storeName !== 'Verified Partner' ? order.storeName : '') ||
-        (order as any).store ||
-        '';
-
-      if (!resolvedStoreName || resolvedStoreName === 'Verified Partner') {
-        const lookup = allStores.find((s) => s.id === resolvedStoreId);
-        resolvedStoreName = lookup?.name || 'Tulete Partner Store';
+      const orderItems = order.items || [];
+      if (orderItems.length === 0) {
+        toast.error('No items found in this order to reorder.');
+        return;
       }
 
-      const itemCat = item.cat || (matchedProd as any)?.cat || matchedProd?.category || 'Product';
-      const isLaundry = itemCat === 'Nguo';
+      // Fetch live Firestore price & stock for every item in parallel
+      const liveChecks = await Promise.all(
+        orderItems.map(async (item) => {
+          const targetId = item.productId || (item as any).id || '';
+          const matchedProd = allProducts.find((p) => p.id === targetId);
+          const itemCat = item.cat || (matchedProd as any)?.cat || matchedProd?.category || 'Product';
+          const isLaundry = itemCat === 'Nguo' || order.isLaundryOrder === true;
+          const live = await fetchLiveItemSnapshot({
+            productId: targetId,
+            baseProductId: targetId,
+            name: item.name,
+            cat: itemCat,
+            isLaundry,
+            storeId: order.storeId,
+          });
+          return { item, targetId, matchedProd, itemCat, isLaundry, live };
+        })
+      );
 
-      addToCart({
-        productId: targetId,
-        baseProductId: targetId,
-        name: item.name,
-        price: item.price,
-        basePrice: item.price,
-        imageUrl: item.imageUrl || matchedProd?.imgUrl || '',
-        storeId: resolvedStoreId,
-        storeName: resolvedStoreName,
-        cat: itemCat,
-        isLaundry: isLaundry,
-        // Carry over previous laundry subservices settings
-        washingSelected: isLaundry ? ((item as any).washingSelected !== false) : undefined,
-        ironingSelected: isLaundry ? Boolean((item as any).ironingSelected || order.irondelivery) : undefined,
-        packagingSelected: isLaundry ? Boolean((item as any).packagingSelected || order.packagepickup) : undefined,
-        vipSelected: isLaundry ? Boolean((item as any).vipSelected) : undefined,
-        // Carry over food slot / subservice
-        deliverySlot: (item as any).deliverySlot || (order as any).deliverySlot || '',
-        isDeliverySelected: true,
-        packagepickup: false,
-        isReordered: true,
+      const outOfStockNames: string[] = [];
+      const priceChanges: string[] = [];
+      let addedCount = 0;
+
+      // 1. Restore exact delivery location from previous order
+      if (order.deliveryLocation && (order.deliveryLocation.address || order.deliveryLocation.lat)) {
+        useLocationStore.getState().setCurrentLocation({
+          id: Date.now().toString(),
+          address: order.deliveryLocation.address || 'Delivery Location',
+          lat: order.deliveryLocation.lat || 0,
+          lng: order.deliveryLocation.lng || 0,
+          specificInstructions: order.deliveryLocation.specificInstructions || order.notes || order.instructions || '',
+          lastUsedAt: Date.now(),
+        });
+      }
+
+      // 2. Restore global laundry & order preferences from previous order
+      useCartStore.getState().setLaundryPreferences({
+        deliverytime: order.deliverytime || '',
+        instructions: order.notes || order.instructions || '',
+        globalExpressSelected: Boolean(order.express),
       });
-    });
-    navigate('/cart');
+
+      // 3. Add available items with LIVE Firestore price & stock
+      for (const { item, targetId, matchedProd, itemCat, isLaundry, live } of liveChecks) {
+        if (live && (!live.isAvailable || (live.stock !== undefined && live.stock <= 0))) {
+          outOfStockNames.push(item.name || 'Item');
+          continue;
+        }
+
+        const matchedStore = allStores.find(
+          (s) => s.id === order.storeId || s.id === (item as any).storeId || s.id === matchedProd?.storeId
+        );
+
+        const resolvedStoreId = matchedProd?.storeId || matchedStore?.id || order.storeId || 's1';
+        let resolvedStoreName =
+          matchedProd?.store ||
+          matchedStore?.name ||
+          (order.storeName && order.storeName !== 'Verified Partner' ? order.storeName : '') ||
+          (order as any).store ||
+          '';
+
+        if (!resolvedStoreName || resolvedStoreName === 'Verified Partner') {
+          const lookup = allStores.find((s) => s.id === resolvedStoreId);
+          resolvedStoreName = lookup?.name || 'Tulete Partner Store';
+        }
+
+        const oldPrice = Number(item.price || 0);
+        const livePrice =
+          live && typeof live.price === 'number' && !isNaN(live.price) && live.price > 0
+            ? live.price
+            : oldPrice;
+        const hasPriceChanged = oldPrice > 0 && Math.round(livePrice) !== Math.round(oldPrice);
+
+        if (hasPriceChanged) {
+          priceChanges.push(
+            `${item.name}: ${formatPrice(oldPrice)} ${currencySymbol} → ${formatPrice(livePrice)} ${currencySymbol}`
+          );
+        }
+
+        const resolvedDocId = live?.docId || targetId;
+        const desiredQty = Math.max(1, Math.round(item.quantity || 1));
+        const finalQty =
+          live?.stock !== undefined && live.stock > 0
+            ? Math.min(desiredQty, live.stock)
+            : desiredQty;
+
+        addToCart({
+          productId: resolvedDocId,
+          baseProductId: resolvedDocId,
+          sourceCollection: live?.sourceCollection,
+          name: live?.name || item.name,
+          price: livePrice,
+          basePrice: livePrice,
+          ...(hasPriceChanged ? { previousPrice: oldPrice, priceUpdatedAt: Date.now() } : {}),
+          imageUrl: item.imageUrl || matchedProd?.imgUrl || '',
+          storeId: resolvedStoreId,
+          storeName: resolvedStoreName,
+          cat: itemCat,
+          isLaundry: isLaundry,
+          location: live?.location || matchedProd?.location,
+          maxQuantity: live?.stock,
+          liveStock: live?.stock,
+          isOutOfStock: false,
+          // Carry over previous laundry subservices settings
+          washingSelected: isLaundry ? ((item as any).washingSelected !== false) : undefined,
+          ironingSelected: isLaundry ? Boolean((item as any).ironingSelected || order.irondelivery) : undefined,
+          packagingSelected: isLaundry ? Boolean((item as any).packagingSelected || order.packagepickup) : undefined,
+          vipSelected: isLaundry ? Boolean((item as any).vipSelected) : undefined,
+          // Carry over food slot / subservice
+          deliverySlot: (item as any).deliverySlot || (order as any).deliverySlot || '',
+          isDeliverySelected: true,
+          packagepickup: false,
+          isReordered: true,
+        });
+
+        if (finalQty > 1) {
+          useCartStore.getState().updateQuantity(resolvedDocId, finalQty);
+        }
+        addedCount++;
+      }
+
+      if (outOfStockNames.length > 0) {
+        toast.error(
+          `Out of stock (0 remaining): ${outOfStockNames.join(', ')}`,
+          { duration: 7000 }
+        );
+      }
+
+      if (priceChanges.length > 0) {
+        toast.info(
+          `Updated to latest price: ${priceChanges.join(' • ')}`,
+          { duration: 6500 }
+        );
+      }
+
+      if (addedCount > 0) {
+        navigate('/cart');
+      }
+    } catch (err) {
+      console.error('Failed to reorder with live pricing:', err);
+      toast.error('Could not check latest prices. Please try again.');
+    } finally {
+      setReorderingId(null);
+    }
   };
 
   // Filtering
@@ -843,12 +936,17 @@ export const OrdersPage = () => {
                         ) : (
                           <Button
                             onClick={() => handleReorder(order)}
+                            disabled={reorderingId === order.id}
                             size="sm"
                             variant="secondary"
-                            className="font-bold text-xs flex items-center gap-1 hover:bg-accent"
+                            className="font-bold text-xs flex items-center gap-1 hover:bg-accent cursor-pointer"
                           >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            Reorder
+                            {reorderingId === order.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            )}
+                            {reorderingId === order.id ? 'Checking...' : 'Reorder'}
                           </Button>
                         )}
                       </div>

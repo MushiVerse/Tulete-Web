@@ -36,9 +36,14 @@ export interface CartItem {
   // App-specific category ("Food", "Nguo", "Product") used by backend schema
   cat?: string;
   category?: string;
+  sourceCollection?: 'foods' | 'products' | 'cloths';
   location?: { lat: number; lng: number };
   idadi?: number;
   maxQuantity?: number;
+  liveStock?: number;
+  isOutOfStock?: boolean;
+  previousPrice?: number;
+  priceUpdatedAt?: number;
   isReordered?: boolean;
   isSelected?: boolean;
 }
@@ -168,7 +173,25 @@ interface CartState {
   toggleSelectItem: (productId: string, isSelected?: boolean) => void;
   toggleSelectAll: (isSelected: boolean) => void;
   removeSelectedItems: () => void;
+  removeOutOfStockItems: () => void;
   clearCart: () => void;
+  syncItemLiveFromFirestore: (
+    productId: string,
+    liveData: {
+      price?: number;
+      stock?: number;
+      isAvailable?: boolean;
+      sourceCollection?: 'foods' | 'products' | 'cloths';
+      location?: { lat: number; lng: number };
+    }
+  ) => {
+    priceChanged: boolean;
+    oldPrice?: number;
+    newPrice?: number;
+    becameOutOfStock: boolean;
+    restoredInStock: boolean;
+    clampedToStock?: number;
+  };
   getTotals: () => {
     subtotal: number;
     deliveryFee: number;
@@ -307,14 +330,23 @@ export const useCartStore = create<CartState>()(
       addToCart: (item) =>
         set((state) => {
           const basePrice = (item as any).basePrice || item.price;
-          const rawStock = (item as any).maxQuantity ?? (item as any).stockQuantity ?? (item as any).quantity ?? (item as any).idadi;
+          const rawStock = (item as any).liveStock ?? (item as any).maxQuantity ?? (item as any).stockQuantity ?? (item as any).quantity ?? (item as any).idadi;
           const stock = typeof rawStock === 'number' && !isNaN(rawStock) 
             ? rawStock 
             : (typeof rawStock === 'string' && !isNaN(parseInt(rawStock, 10)) ? parseInt(rawStock, 10) : undefined);
 
+          if (item.isOutOfStock || (stock !== undefined && stock <= 0)) {
+            alert(`"${item.name}" is currently out of stock.`);
+            return state;
+          }
+
           const existingItem = state.items.find((i) => i.productId === item.productId);
           if (existingItem) {
-            const limit = existingItem.maxQuantity ?? stock;
+            const limit = stock ?? existingItem.maxQuantity;
+            if (limit !== undefined && limit <= 0) {
+              alert(`"${item.name}" is currently out of stock.`);
+              return state;
+            }
             if (limit !== undefined && limit > 0 && existingItem.quantity >= limit) {
               alert(`Cannot add more. Maximum available stock reached (${limit} left in stock).`);
               return state;
@@ -322,15 +354,22 @@ export const useCartStore = create<CartState>()(
             return {
               items: state.items.map((i) =>
                 i.productId === item.productId
-                  ? { ...i, quantity: i.quantity + 1, price: basePrice, basePrice, maxQuantity: limit }
+                  ? {
+                      ...i,
+                      quantity: i.quantity + 1,
+                      price: basePrice,
+                      basePrice,
+                      maxQuantity: limit,
+                      liveStock: stock ?? i.liveStock,
+                      isOutOfStock: false,
+                      sourceCollection: item.sourceCollection ?? i.sourceCollection,
+                      location: item.location ?? i.location,
+                      previousPrice: item.previousPrice ?? i.previousPrice,
+                      priceUpdatedAt: item.priceUpdatedAt ?? i.priceUpdatedAt,
+                    }
                   : i
               ),
             };
-          }
-
-          if (stock !== undefined && stock <= 0) {
-            alert(`This item is currently out of stock.`);
-            return state;
           }
 
           const isLaundry = item.isLaundry === true || isLaundryItem(item);
@@ -362,6 +401,8 @@ export const useCartStore = create<CartState>()(
                 basePrice, 
                 quantity: 1, 
                 maxQuantity: stock,
+                liveStock: stock,
+                isOutOfStock: false,
                 isSelected: true,
               }
             ] 
@@ -385,6 +426,10 @@ export const useCartStore = create<CartState>()(
           const item = state.items.find((i) => i.productId === productId);
           let finalQty = quantity;
           if (item) {
+            if (quantity > item.quantity && (item.isOutOfStock || item.maxQuantity === 0)) {
+              alert(`"${item.name}" is currently out of stock.`);
+              return state;
+            }
             const limit = item.maxQuantity ?? (item as any).idadi;
             if (limit !== undefined && limit > 0 && quantity > limit) {
               alert(`Cannot increase quantity. Maximum available stock reached (${limit} left in stock).`);
@@ -418,16 +463,21 @@ export const useCartStore = create<CartState>()(
 
       toggleSelectItem: (productId, isSelected) =>
         set((state) => ({
-          items: state.items.map((i) =>
-            i.productId === productId
-              ? { ...i, isSelected: isSelected !== undefined ? isSelected : !(i.isSelected !== false) }
-              : i
-          ),
+          items: state.items.map((i) => {
+            if (i.productId !== productId) return i;
+            if (i.isOutOfStock || i.maxQuantity === 0) {
+              return { ...i, isSelected: false };
+            }
+            return { ...i, isSelected: isSelected !== undefined ? isSelected : !(i.isSelected !== false) };
+          }),
         })),
 
       toggleSelectAll: (isSelected) =>
         set((state) => ({
-          items: state.items.map((i) => ({ ...i, isSelected })),
+          items: state.items.map((i) => ({
+            ...i,
+            isSelected: (i.isOutOfStock || i.maxQuantity === 0) ? false : isSelected,
+          })),
         })),
 
       removeSelectedItems: () =>
@@ -442,11 +492,111 @@ export const useCartStore = create<CartState>()(
           };
         }),
 
+      removeOutOfStockItems: () =>
+        set((state) => {
+          const remainingItems = state.items.filter((i) => !i.isOutOfStock && i.maxQuantity !== 0);
+          const hasLaundry = remainingItems.some((i) => (i as any).cat === 'Nguo');
+          return {
+            items: remainingItems,
+            laundryPreferences: hasLaundry
+              ? state.laundryPreferences
+              : { ...state.laundryPreferences, globalExpressSelected: false },
+          };
+        }),
+
       clearCart: () =>
         set({
           items: [],
           laundryPreferences: { deliverytime: '', instructions: '', globalExpressSelected: false },
         }),
+
+      syncItemLiveFromFirestore: (productId, liveData) => {
+        const result: {
+          priceChanged: boolean;
+          oldPrice?: number;
+          newPrice?: number;
+          becameOutOfStock: boolean;
+          restoredInStock: boolean;
+          clampedToStock?: number;
+        } = {
+          priceChanged: false,
+          becameOutOfStock: false,
+          restoredInStock: false,
+        };
+
+        set((state) => {
+          const target = state.items.find((i) => i.productId === productId);
+          if (!target) return state;
+
+          const currentBasePrice = Number(target.basePrice ?? target.price ?? 0);
+          const hasValidLivePrice =
+            typeof liveData.price === 'number' && !isNaN(liveData.price) && liveData.price > 0;
+          const nextPrice = hasValidLivePrice ? liveData.price! : currentBasePrice;
+          const priceChanged = hasValidLivePrice && Math.round(nextPrice) !== Math.round(currentBasePrice);
+
+          const hasLiveStock = typeof liveData.stock === 'number' && !isNaN(liveData.stock);
+          const isExplicitlyUnavailable = liveData.isAvailable === false;
+          const nextOutOfStock = isExplicitlyUnavailable || (hasLiveStock && liveData.stock! <= 0);
+          const wasOutOfStock = Boolean(target.isOutOfStock || target.maxQuantity === 0);
+
+          let nextQuantity = target.quantity;
+          let clampedToStock: number | undefined;
+          if (!nextOutOfStock && hasLiveStock && liveData.stock! > 0 && target.quantity > liveData.stock!) {
+            nextQuantity = liveData.stock!;
+            clampedToStock = liveData.stock!;
+          }
+
+          if (priceChanged) {
+            result.priceChanged = true;
+            result.oldPrice = currentBasePrice;
+            result.newPrice = nextPrice;
+          }
+          if (nextOutOfStock && !wasOutOfStock) {
+            result.becameOutOfStock = true;
+          } else if (!nextOutOfStock && wasOutOfStock) {
+            result.restoredInStock = true;
+          }
+          if (clampedToStock !== undefined) {
+            result.clampedToStock = clampedToStock;
+          }
+
+          const hasAnyChange =
+            priceChanged ||
+            nextOutOfStock !== wasOutOfStock ||
+            nextQuantity !== target.quantity ||
+            (hasLiveStock && liveData.stock !== target.maxQuantity) ||
+            (liveData.sourceCollection && liveData.sourceCollection !== target.sourceCollection) ||
+            (liveData.location && !target.location);
+
+          if (!hasAnyChange) return state;
+
+          return {
+            items: state.items.map((i) => {
+              if (i.productId !== productId) return i;
+              return {
+                ...i,
+                price: nextPrice,
+                basePrice: nextPrice,
+                ...(priceChanged
+                  ? { previousPrice: currentBasePrice, priceUpdatedAt: Date.now() }
+                  : {}),
+                ...(hasLiveStock
+                  ? { maxQuantity: liveData.stock, idadi: liveData.stock, liveStock: liveData.stock }
+                  : nextOutOfStock
+                    ? { maxQuantity: 0, idadi: 0, liveStock: 0 }
+                    : {}),
+                isOutOfStock: nextOutOfStock,
+                isSelected: nextOutOfStock ? false : (wasOutOfStock && !nextOutOfStock ? true : i.isSelected),
+                quantity: nextQuantity,
+                sourceCollection: liveData.sourceCollection ?? i.sourceCollection,
+                location: liveData.location ?? i.location,
+              };
+            }),
+          };
+        });
+
+        return result;
+      },
 
       getTotals: () => {
         const allItems = get().items;

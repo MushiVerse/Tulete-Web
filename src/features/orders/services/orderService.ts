@@ -2,6 +2,7 @@
 import { BaseFirestoreService } from '../../../core/services/BaseFirestoreService';
 import { BaseDocument } from '../../../core/services/types';
 import { useCartStore, isLaundryItem, isFoodItem, isProductItem } from '../../cart/store/useCartStore';
+import { fetchLiveItemSnapshot } from '../../cart/hooks/useCartLiveSync';
 import { doc, getDoc, getDocs, onSnapshot, query, collection, where, orderBy, setDoc, serverTimestamp, updateDoc, writeBatch, increment } from 'firebase/firestore';
 import { db } from '../../../core/firebase/config';
 import { roundTZSPrice } from '../../../shared/utils/formatPrice';
@@ -586,27 +587,39 @@ class OrderService extends BaseFirestoreService<Order> {
     const errors: string[] = [];
     
     for (const item of items) {
-      const isLaundry = item.isLaundry || item.cat === 'Nguo' || item.storeId === 'laundry';
-      const collectionName = isLaundry ? 'Clothes' : 'FoodAndProducts';
-      
+      if (item.isOutOfStock || item.maxQuantity === 0) {
+        errors.push(`"${item.name}" is currently Out of Stock.`);
+        continue;
+      }
+
       try {
-        const docRef = doc(db, collectionName, item.productId);
-        const docSnap = await getDoc(docRef);
-        
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          const idadi = typeof data.idadi === 'number' ? data.idadi : 
-                        (typeof data.idadi === 'string' ? parseInt(data.idadi, 10) : 1000); // 1000 for infinite fallback
-          
-          if (idadi <= 0) {
-            errors.push(`"${item.name}" is currently Out of Stock.`);
-          } else if (item.quantity > idadi) {
-            errors.push(`Only ${idadi}x "${item.name}" available. You requested ${item.quantity}.`);
+        const live = await fetchLiveItemSnapshot(item);
+        if (live) {
+          if (!live.isAvailable || (live.stock !== undefined && live.stock <= 0)) {
+            useCartStore.getState().syncItemLiveFromFirestore(item.productId, {
+              price: live.price,
+              stock: 0,
+              isAvailable: false,
+              sourceCollection: live.sourceCollection,
+            });
+            errors.push(`"${item.name}" is currently Out of Stock (0 remaining).`);
+          } else if (live.stock !== undefined && item.quantity > live.stock) {
+            useCartStore.getState().syncItemLiveFromFirestore(item.productId, {
+              price: live.price,
+              stock: live.stock,
+              isAvailable: live.isAvailable,
+              sourceCollection: live.sourceCollection,
+            });
+            errors.push(`Only ${live.stock}x "${item.name}" available. You requested ${item.quantity}.`);
+          } else if (live.price !== undefined && live.price > 0) {
+            // Ensure latest price is synced before checkout completes
+            useCartStore.getState().syncItemLiveFromFirestore(item.productId, {
+              price: live.price,
+              stock: live.stock,
+              isAvailable: live.isAvailable,
+              sourceCollection: live.sourceCollection,
+            });
           }
-        } else {
-          // It's possible the item is missing or mocked (e.g., test items)
-          // We don't block mocked items strictly for dev purposes, but in production we'd return an error here.
-          // errors.push(`"${item.name}" is no longer available.`);
         }
       } catch (e) {
         console.error(`Error validating inventory for ${item.productId}:`, e);
