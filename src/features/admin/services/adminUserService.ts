@@ -3,14 +3,17 @@ import {
   collection,
   collectionGroup,
   doc,
+  getDoc,
   getDocs,
+  query,
+  where,
   setDoc,
   updateDoc,
   deleteDoc,
   writeBatch,
   serverTimestamp,
 } from 'firebase/firestore';
-import { db, auth } from '../../../core/firebase/config';
+import { db, auth, createAuthUserSecondary } from '../../../core/firebase/config';
 import { formatTanzanianPhone } from './adminSmsService';
 
 export type UserCollectionKey =
@@ -23,6 +26,36 @@ export type UserCollectionKey =
 
 export const USER_ROLES = ['Admin', 'Store', 'Rider', 'Seller', 'DefaultUser', 'Customer'] as const;
 export type StaffRole = (typeof USER_ROLES)[number];
+
+/** Exact registration roles mirrored from Flutter AddUser.dart */
+export const REGISTER_ROLES = ['Admin', 'Store', 'Rider', 'Seller'] as const;
+export type RegisterRole = (typeof REGISTER_ROLES)[number];
+
+/** Exact store categories mirrored from Flutter AddUser.dart */
+export const STORE_CATEGORIES = ['Product', 'Food'] as const;
+export type StoreCategory = (typeof STORE_CATEGORIES)[number];
+
+export const DEFAULT_DOBI_BRANCHES = ['Humanity', 'Makole', 'HQ-Makulu', 'Machinga', 'Base'];
+
+export interface RegisterStaffPayload {
+  role: RegisterRole;
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  /** Store role only: "Product" or "Food" */
+  category?: StoreCategory | '';
+  /** Store role: selected store from foodStores; Seller role: auto-set to branch */
+  store?: string;
+  /** Seller role only: branch from tuleteDobiBrances/branches */
+  branch?: string;
+  /** Rider (required) & Store/Admin (auto GPS): "lat,lng" */
+  location?: string;
+  /** Rider role only (required integer) */
+  deliveryRange?: number;
+  /** Whether to also create the Firebase Auth login account (default true, matches AddUser.dart) */
+  createAuthAccount?: boolean;
+}
 
 export interface UserCollectionDoc {
   collectionKey: UserCollectionKey;
@@ -431,6 +464,159 @@ export const adminUserService = {
       storesList: Array.from(storesSet).sort(),
       branchesList: Array.from(branchesSet).sort(),
     };
+  },
+
+  /**
+   * Fetches stores from `foodStores` filtered by category, mirroring Flutter `getStoresFuc1(cat)`:
+   * - "Product" -> where("category", "==", "Product Store")
+   * - "Food"    -> where("category", "==", "Food Store")
+   */
+  async fetchStoresByCategory(category: StoreCategory): Promise<string[]> {
+    const firestoreCategory = category === 'Product' ? 'Product Store' : 'Food Store';
+    const q = query(collection(db, 'foodStores'), where('category', '==', firestoreCategory));
+    const snap = await getDocs(q);
+    const stores = new Set<string>();
+    snap.forEach((d) => {
+      const data = d.data();
+      const storeName = cleanStr(data?.store);
+      if (storeName) stores.add(storeName);
+    });
+    return Array.from(stores).sort((a, b) => a.localeCompare(b));
+  },
+
+  /**
+   * Fetches Seller branches from `tuleteDobiBrances/branches` (`data.list`),
+   * mirroring Flutter `AddUser.dart`.
+   */
+  async fetchDobiBranches(): Promise<string[]> {
+    try {
+      const snap = await getDoc(doc(db, 'tuleteDobiBrances', 'branches'));
+      if (snap.exists()) {
+        const list = snap.data()?.list;
+        if (Array.isArray(list) && list.length > 0) {
+          return list.map((b: any) => String(b).trim()).filter(Boolean);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch tuleteDobiBrances/branches, using defaults:', err);
+    }
+    return [...DEFAULT_DOBI_BRANCHES];
+  },
+
+  /**
+   * Registers a new Admin / Store / Rider / Seller user mirroring Flutter `AddUser.dart` 1:1:
+   * 1. Creates Firebase Auth email/password account via isolated secondary app (keeps Admin signed in)
+   * 2. Writes exact required fields to:
+   *    - `UsersandRoles/{email}`
+   *    - `userCreds/{phone}`
+   *    - `users/{email}/details/{email}`
+   *    - `tokenidswithemails/{email}`
+   *    - `versioncontrol/{email}`
+   */
+  async registerStaffUser(payload: RegisterStaffPayload): Promise<{ uid: string; email: string }> {
+    const cleanEmail = payload.email.trim().toLowerCase();
+    const cleanPhone = payload.phone.trim();
+    const cleanName = payload.name.trim();
+    const cleanPassword = payload.password;
+    const role = payload.role;
+
+    const selectedStore =
+      role === 'Store'
+        ? (payload.store || '').trim()
+        : role === 'Seller'
+          ? 'Tulete Dobi'
+          : null;
+
+    const selectedBranch = role === 'Seller' ? (payload.branch || '').trim() : '';
+    const resolvedName = role === 'Store' ? selectedStore || '' : cleanName;
+    const resolvedCategory =
+      role === 'Seller'
+        ? 'Laundry'
+        : role === 'Store'
+          ? (payload.category || null)
+          : null;
+    const resolvedLocation =
+      role === 'Seller' ? selectedBranch : (payload.location || '').trim();
+
+    // Format timestamp identically to Dart's DateTime.now().toString() (YYYY-MM-DD HH:mm:ss.SSS)
+    const now = new Date();
+    const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+    const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(
+      now.getHours()
+    )}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
+
+    const createdBy = auth.currentUser?.uid || auth.currentUser?.email || 'WebAdmin';
+
+    // 1. Create Firebase Authentication user (without logging out the active Web Admin)
+    let createdUid = 'not set';
+    if (payload.createAuthAccount !== false) {
+      const authRes = await createAuthUserSecondary(cleanEmail, cleanPassword, resolvedName || cleanEmail);
+      createdUid = authRes.uid || 'not set';
+    }
+
+    // 2. Write all 5 Firestore documents atomically (exact Flutter AddUser.dart schema)
+    const batch = writeBatch(db);
+
+    // 2a. UsersandRoles/{email}
+    const usersAndRolesData: Record<string, any> = {
+      name: resolvedName,
+      phone: cleanPhone,
+      category: resolvedCategory,
+      uid: createdUid,
+      createdBy,
+      email: cleanEmail,
+      role,
+      store: selectedStore,
+      password: cleanPassword,
+      location: resolvedLocation,
+      imgURL: 'null',
+      signedUpOn: nowStr,
+    };
+    if (role === 'Rider' && payload.deliveryRange !== undefined && !isNaN(Number(payload.deliveryRange))) {
+      usersAndRolesData.deliveryRange = parseInt(String(payload.deliveryRange), 10);
+    }
+    batch.set(doc(db, 'UsersandRoles', cleanEmail), usersAndRolesData);
+
+    // 2b. userCreds/{phone}
+    batch.set(doc(db, 'userCreds', cleanPhone), {
+      phone: cleanPhone,
+      userId: createdUid,
+      createdBy,
+      email: role === 'Store' ? 'Store' : role,
+      time: nowStr,
+    });
+
+    // 2c. users/{email}/details/{email}
+    batch.set(doc(db, 'users', cleanEmail, 'details', cleanEmail), {
+      name: selectedStore ?? (cleanName || null),
+      phone: cleanPhone,
+      uid: createdUid,
+      createdBy,
+      email: cleanEmail,
+      password: cleanPassword,
+      role: 'null',
+      location: 'null',
+      imgURL: 'null',
+      signedUpOn: nowStr,
+    });
+
+    // 2d. tokenidswithemails/{email}
+    batch.set(doc(db, 'tokenidswithemails', cleanEmail), {
+      email: cleanEmail,
+      password: cleanPassword,
+      time: nowStr,
+    });
+
+    // 2e. versioncontrol/{email}
+    batch.set(doc(db, 'versioncontrol', cleanEmail), {
+      uid: createdUid,
+      createdBy,
+      email: cleanEmail,
+      updated: 'true',
+    });
+
+    await batch.commit();
+    return { uid: createdUid, email: cleanEmail };
   },
 
   /**

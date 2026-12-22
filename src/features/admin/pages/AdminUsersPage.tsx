@@ -19,6 +19,7 @@ import {
   SaveUserPayload,
 } from '../services/adminUserService';
 import { adminSmsService, formatTanzanianPhone } from '../services/adminSmsService';
+import { RegisterUserModal } from '../components/RegisterUserModal';
 
 type ViewTab = 'unified' | 'UsersandRoles' | 'users' | 'userCreds' | 'tokenidswithemails' | 'analytics_users';
 
@@ -87,19 +88,14 @@ export const AdminUsersPage: React.FC = () => {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
 
   // Modals
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingTarget, setEditingTarget] = useState<{
     mode: 'create' | 'edit';
     unified?: UnifiedUser;
     singleDoc?: UserCollectionDoc;
-  }>({ mode: 'create' });
+  }>({ mode: 'edit' });
   const [formState, setFormState] = useState<SaveUserPayload>(EMPTY_FORM);
-  const [createTargets, setCreateTargets] = useState({
-    usersAndRoles: true,
-    usersDetails: true,
-    userCreds: true,
-    tokenIds: true,
-  });
   const [syncLinkedOnEdit, setSyncLinkedOnEdit] = useState(true);
   const [isSavingForm, setIsSavingForm] = useState(false);
 
@@ -228,17 +224,9 @@ export const AdminUsersPage: React.FC = () => {
     return filteredDocs.slice(start, start + pageSize);
   }, [filteredDocs, currentPage, pageSize]);
 
-  // Open Create Modal
+  // Open Create Modal (Flutter AddUser.dart parity)
   const openCreateModal = () => {
-    setEditingTarget({ mode: 'create' });
-    setFormState(EMPTY_FORM);
-    setCreateTargets({
-      usersAndRoles: true,
-      usersDetails: true,
-      userCreds: true,
-      tokenIds: true,
-    });
-    setShowFormModal(true);
+    setShowRegisterModal(true);
   };
 
   // Open Edit Modal from UnifiedUser
@@ -295,20 +283,7 @@ export const AdminUsersPage: React.FC = () => {
 
     setIsSavingForm(true);
     try {
-      if (editingTarget.mode === 'create') {
-        if (createTargets.usersAndRoles && !formState.email.trim()) {
-          toast.error('Email is required when saving to UsersandRoles.');
-          setIsSavingForm(false);
-          return;
-        }
-        if (createTargets.userCreds && !formState.phone.trim()) {
-          toast.error('Phone number is required when saving to userCreds.');
-          setIsSavingForm(false);
-          return;
-        }
-        await adminUserService.createUserRecords(formState, createTargets);
-        toast.success('User records created successfully!');
-      } else if (editingTarget.unified) {
+      if (editingTarget.unified) {
         const docsToUpdate = syncLinkedOnEdit
           ? editingTarget.unified.docs
           : editingTarget.unified.docs.slice(0, 1);
@@ -1128,7 +1103,15 @@ export const AdminUsersPage: React.FC = () => {
         />
       </div>
 
-      {/* Add / Edit User Modal */}
+      {/* Register New User Modal (mirrors Flutter AddUser.dart role-based registration) */}
+      <RegisterUserModal
+        open={showRegisterModal}
+        isDark={isDark}
+        onClose={() => setShowRegisterModal(false)}
+        onSuccess={loadData}
+      />
+
+      {/* Edit User Modal */}
       {showFormModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div
@@ -1300,35 +1283,6 @@ export const AdminUsersPage: React.FC = () => {
                   <p className={`text-[11px] ${textMuted}`}>Sets disabled: true on profile and role records</p>
                 </div>
               </label>
-
-              {/* Collection targets when creating */}
-              {editingTarget.mode === 'create' && (
-                <div className={`p-3.5 rounded-xl border space-y-2 ${isDark ? 'border-zinc-800 bg-zinc-950/50' : 'border-slate-200 bg-slate-50'}`}>
-                  <p className={`font-extrabold text-[11px] uppercase tracking-wider ${textMuted}`}>
-                    Target Firestore Collections
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { key: 'usersAndRoles', label: 'UsersandRoles (by email)' },
-                      { key: 'usersDetails', label: 'users & users/details' },
-                      { key: 'userCreds', label: 'userCreds (by phone)' },
-                      { key: 'tokenIds', label: 'tokenidswithemails' },
-                    ].map((t) => (
-                      <label key={t.key} className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={(createTargets as any)[t.key]}
-                          onChange={(e) =>
-                            setCreateTargets({ ...createTargets, [t.key]: e.target.checked })
-                          }
-                          className="rounded text-amber-500"
-                        />
-                        <span className={`font-semibold ${textPrimary}`}>{t.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {/* Sync option when editing unified user */}
               {editingTarget.mode === 'edit' && editingTarget.unified && editingTarget.unified.docs.length > 1 && (
