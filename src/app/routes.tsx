@@ -63,6 +63,8 @@ const AdminLayout = React.lazy(() => import('../features/admin/layouts/AdminLayo
 const AdminDashboard = React.lazy(() => import('../features/admin/pages/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage })));
 const AdminUsers = React.lazy(() => import('../features/admin/pages/AdminUsersPage').then(m => ({ default: m.AdminUsersPage })));
 const AdminOrders = React.lazy(() => import('../features/admin/pages/AdminOrdersPage').then(m => ({ default: m.AdminOrdersPage })));
+const AdminPosRecorder = React.lazy(() => import('../features/admin/pages/AdminPosRecorderPage').then(m => ({ default: m.AdminPosRecorderPage })));
+const AdminBranchSales = React.lazy(() => import('../features/admin/pages/AdminBranchSalesPage').then(m => ({ default: m.AdminBranchSalesPage })));
 const AdminCustomerSMS = React.lazy(() => import('../features/admin/pages/AdminCustomerSMSPage').then(m => ({ default: m.AdminCustomerSMSPage })));
 const AdminSearchAnalytics = React.lazy(() => import('../features/admin/pages/AdminSearchAnalyticsPage').then(m => ({ default: m.AdminSearchAnalyticsPage })));
 const AdminItemAnalytics = React.lazy(() => import('../features/admin/pages/AdminItemAnalyticsPage').then(m => ({ default: m.AdminItemAnalyticsPage })));
@@ -151,6 +153,8 @@ export const router = createBrowserRouter([
           { index: true, element: withSuspense(AdminDashboard) },
           { path: 'users', element: withSuspense(AdminUsers) },
           { path: 'orders', element: withSuspense(AdminOrders) },
+          { path: 'pos', element: withSuspense(AdminPosRecorder) },
+          { path: 'branch-sales', element: withSuspense(AdminBranchSales) },
           { path: 'sms', element: withSuspense(AdminCustomerSMS) },
           { path: 'searches', element: withSuspense(AdminSearchAnalytics) },
           { path: 'items', element: withSuspense(AdminItemAnalytics) },

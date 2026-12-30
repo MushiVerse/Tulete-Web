@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { 
   LayoutDashboard, Search, ShoppingBag, ShoppingCart, Activity, LogOut, 
   ShieldCheck, Menu, X, ExternalLink, ChevronRight, Sun, Moon, Sparkles, XCircle,
-  MessageSquare, Users
+  MessageSquare, Users, Receipt, BarChart3
 } from 'lucide-react';
 import { adminAuthService } from '../services/adminAuthService';
 import { auth } from '../../../core/firebase/config';
@@ -37,6 +37,18 @@ const AdminLayoutContent: React.FC = () => {
       path: '/admin/orders',
       icon: ShoppingBag,
       desc: 'Online & POS Laundry office orders',
+    },
+    {
+      title: 'POS Recorder',
+      path: '/admin/pos',
+      icon: Receipt,
+      desc: 'Record orders & expenses (all branches)',
+    },
+    {
+      title: 'Branch Sales',
+      path: '/admin/branch-sales',
+      icon: BarChart3,
+      desc: 'Branch revenue, debts, discounts & net',
     },
     {
       title: 'Customer SMS Broadcast',
